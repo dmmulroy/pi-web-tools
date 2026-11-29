@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Redacted } from "../redacted.ts";
 import {
+	EXA_API_KEY_ENVIRONMENT_VARIABLE,
 	EXA_ENDPOINT_ENVIRONMENT_VARIABLE,
 	PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE,
 	SEARCH_PROVIDER_ENVIRONMENT_VARIABLE,
@@ -102,4 +104,25 @@ test("web search settings reject invalid Exa endpoints without exposing their va
 			`Pi Web Tools configuration error: ${EXA_ENDPOINT_ENVIRONMENT_VARIABLE} must be a public HTTP or HTTPS URL`,
 		),
 	);
+});
+
+test("web search settings attach provider API keys as redacted values", () => {
+	const settings = getWebSearchSettings({
+		[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/exa",
+		[EXA_API_KEY_ENVIRONMENT_VARIABLE]: "  secret-key  ",
+	});
+
+	const [exa] = settings.providers;
+	assert.ok(exa.apiKey);
+	assert.equal(Redacted.value(exa.apiKey), "secret-key");
+	assert.doesNotMatch(JSON.stringify(settings), /secret-key/);
+});
+
+test("web search settings ignore blank API keys", () => {
+	const settings = getWebSearchSettings({
+		[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/exa",
+		[EXA_API_KEY_ENVIRONMENT_VARIABLE]: "   ",
+	});
+
+	assert.equal(settings.providers[0].apiKey, undefined);
 });

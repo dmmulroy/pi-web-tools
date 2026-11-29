@@ -101,7 +101,10 @@ export function createWebSearchTool(composition?: WebSearchToolComposition) {
 					{ signal: composed.signal },
 				);
 				if (result._tag === "err") {
-					throw toWebSearchBoundaryError(result.error, parsed.value.timeoutSeconds, signal, composed.signal);
+					const diagnosticPath = await saveUnrecognizedResponse(result.error, actualComposition.outputStore);
+					const error = toWebSearchBoundaryError(result.error, parsed.value.timeoutSeconds, signal, composed.signal);
+					if (diagnosticPath) error.message += `. Raw provider response saved to ${diagnosticPath}`;
+					throw error;
 				}
 
 				const projected = await projectSearchWebResultToPiToolResult(result.value, actualComposition.outputStore);
@@ -180,8 +183,8 @@ function createSearchProvider(
 	settings: WebToolsSettings["search"],
 	cooldowns: SearchProviderCooldowns = new SearchProviderCooldowns(),
 ): SearchProvider {
+	// Always wrapped, even for one provider, so calls during a rate-limit cooldown fail fast.
 	const [primary, ...fallbacks] = settings.providers;
-	if (fallbacks.length === 0) return createNamedSearchProvider(primary);
 	return new FailoverSearchProvider(
 		[createNamedSearchProvider(primary), ...fallbacks.map(createNamedSearchProvider)],
 		cooldowns,
@@ -191,9 +194,9 @@ function createSearchProvider(
 function createNamedSearchProvider(config: SearchProviderConfig): NamedSearchProvider {
 	switch (config.name) {
 		case "exa":
-			return new ExaSearchProvider(config.endpoint, new FetchHttpTextClient());
+			return new ExaSearchProvider(config.endpoint, new FetchHttpTextClient(), { apiKey: config.apiKey });
 		case "parallel":
-			return new ParallelSearchProvider(config.endpoint, new FetchHttpTextClient());
+			return new ParallelSearchProvider(config.endpoint, new FetchHttpTextClient(), { apiKey: config.apiKey });
 	}
 }
 
@@ -227,9 +230,13 @@ function renderSafeWebSearchError(error: WebSearchBoundaryError): string {
 		case "SearchProviderUnavailable":
 			return "Search provider unavailable";
 		case "SearchProviderRateLimited":
-			return error.safeMessage ?? `Search rate limited by ${error.provider}; try again later`;
-		case "SearchProvidersRateLimited":
-			return `All configured search providers are rate limited (${error.providers.join(", ")}); try again later`;
+			return `${error.safeMessage ?? `Search rate limited by ${error.provider}`}. ${renderRateLimitGuidance(error.retryAfterMs)}`;
+		case "SearchProvidersRateLimited": {
+			const subject = error.providers.length === 1
+				? `Search provider ${error.providers[0]} is`
+				: `All configured search providers (${error.providers.join(", ")}) are`;
+			return `${subject} rate limited. ${renderRateLimitGuidance(error.retryAfterMs)}`;
+		}
 		case "SearchProviderStatusRejected":
 			return `Search request failed (${error.status})`;
 		case "SearchProviderResponseTooLarge":
@@ -245,6 +252,19 @@ function renderSafeWebSearchError(error: WebSearchBoundaryError): string {
 		case "TempFileWriteFailed":
 			return "Failed to write full websearch output";
 	}
+}
+
+/** Tell the model not to burn calls retrying while providers are cooling down. */
+function renderRateLimitGuidance(retryAfterMs: number | undefined): string {
+	const wait = retryAfterMs === undefined ? "a minute" : `~${Math.max(1, Math.ceil(retryAfterMs / 1000))}s`;
+	return `Do not retry websearch for ${wait}; it will fail until then. Meanwhile use webfetch on known URLs or continue without search.`;
+}
+
+/** Save the raw provider text behind an unrecognized-response error so the format can be diagnosed. */
+async function saveUnrecognizedResponse(error: SearchWebError, outputStore: ToolOutputStore): Promise<string | undefined> {
+	if (error._tag !== "SearchProviderNoRecognizedResults" || !error.responseText) return undefined;
+	const saved = await outputStore.writeTextFile("pi-websearch-", `unrecognized-${error.provider}-response.txt`, error.responseText);
+	return saved._tag === "ok" ? saved.value : undefined;
 }
 
 function textContent(text: string) {

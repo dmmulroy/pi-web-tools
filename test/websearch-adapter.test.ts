@@ -69,15 +69,49 @@ test("websearch execute throws safe message for provider protocol failures", asy
 	);
 });
 
-test("websearch execute names every provider when all are rate limited", async () => {
+test("websearch execute names every provider and tells the model not to retry when all are rate limited", async () => {
 	const searchWeb = new SearchWeb({
 		settings: settings.search,
-		provider: new FakeProvider(err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"] })),
+		provider: new FakeProvider(err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"], retryAfterMs: 42_500 })),
 	});
 	const tool = createWebSearchTool({ settings: settings.search, searchWeb, outputStore: new UnusedOutputStore() });
 
 	await assert.rejects(
 		tool.execute("id", { query: "example" }),
-		/All configured search providers are rate limited \(exa, parallel\)/,
+		/All configured search providers \(exa, parallel\) are rate limited\. Do not retry websearch for ~43s/,
 	);
+});
+
+test("websearch execute surfaces the provider's rate-limit explanation", async () => {
+	const searchWeb = new SearchWeb({
+		settings: settings.search,
+		provider: new FakeProvider(err({ _tag: "SearchProviderRateLimited", provider: "exa", safeMessage: "Exa (429): create an API key" })),
+	});
+	const tool = createWebSearchTool({ settings: settings.search, searchWeb, outputStore: new UnusedOutputStore() });
+
+	await assert.rejects(
+		tool.execute("id", { query: "example" }),
+		/Exa \(429\): create an API key\. Do not retry websearch for a minute/,
+	);
+});
+
+test("websearch execute saves the raw response behind unrecognized-format errors", async () => {
+	const writes: Array<{ fileName: string; content: string }> = [];
+	const outputStore: ToolOutputStore = {
+		async writeTextFile(_prefix, fileName, content) {
+			writes.push({ fileName, content });
+			return ok("/tmp/pi-websearch-x/unrecognized-exa-response.txt");
+		},
+	};
+	const searchWeb = new SearchWeb({
+		settings: settings.search,
+		provider: new FakeProvider(err({ _tag: "SearchProviderNoRecognizedResults", provider: "exa", responseText: "weird body" })),
+	});
+	const tool = createWebSearchTool({ settings: settings.search, searchWeb, outputStore });
+
+	await assert.rejects(
+		tool.execute("id", { query: "example" }),
+		/unrecognized response format\. Raw provider response saved to \/tmp\/pi-websearch-x\/unrecognized-exa-response\.txt/,
+	);
+	assert.deepEqual(writes, [{ fileName: "unrecognized-exa-response.txt", content: "weird body" }]);
 });

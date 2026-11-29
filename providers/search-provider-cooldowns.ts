@@ -9,25 +9,27 @@ export class SearchProviderCooldowns {
 
 	constructor(private readonly now: () => number = Date.now) {}
 
-	/** Put a provider into cooldown for `retryAfterMs` (default 60s, capped at 10m). */
-	markRateLimited(name: SearchProviderName, retryAfterMs: number = DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS): void {
+	/**
+	 * Put a provider into cooldown for `retryAfterMs` (default 60s, capped at 10m).
+	 * Returns the cooldown actually applied, in milliseconds.
+	 */
+	markRateLimited(name: SearchProviderName, retryAfterMs: number = DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS): number {
 		const cooldownMs = Math.min(Math.max(0, retryAfterMs), MAX_SEARCH_PROVIDER_COOLDOWN_MS);
 		this.#cooldownUntil.set(name, this.now() + cooldownMs);
+		return cooldownMs;
 	}
 
-	/**
-	 * Return providers that are not cooling down, in priority order. When every provider is
-	 * cooling down, return only the one that recovers soonest so callers still make an attempt.
-	 */
-	order<P extends { readonly name: SearchProviderName }>(providers: readonly P[]): readonly P[] {
+	/** Return the providers that are not cooling down, preserving priority order. */
+	ready<P extends { readonly name: SearchProviderName }>(providers: readonly P[]): readonly P[] {
 		const now = this.now();
-		const ready = providers.filter((provider) => this.#until(provider.name) <= now);
-		if (ready.length > 0 || providers.length === 0) return ready;
+		return providers.filter((provider) => this.#until(provider.name) <= now);
+	}
 
-		const soonest = providers.reduce((best, provider) =>
-			this.#until(provider.name) < this.#until(best.name) ? provider : best
-		);
-		return [soonest];
+	/** Milliseconds until at least one of `providers` is ready again (0 if one already is). */
+	msUntilAnyReady(providers: readonly { readonly name: SearchProviderName }[]): number {
+		const now = this.now();
+		const remaining = providers.map((provider) => Math.max(0, this.#until(provider.name) - now));
+		return remaining.length === 0 ? 0 : Math.min(...remaining);
 	}
 
 	#until(name: SearchProviderName): number {

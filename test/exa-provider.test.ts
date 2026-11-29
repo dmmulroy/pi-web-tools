@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ok, type Result } from "../result.ts";
+import { Redacted } from "../redacted.ts";
 import { parsePublicHttpUrl, parseSearchQuery } from "../types.ts";
 import {
 	ExaSearchProvider,
@@ -116,5 +117,72 @@ test("ExaSearchProvider maps HTTP 429 to a rate-limit error with Retry-After", a
 	assert.deepEqual(result, {
 		_tag: "err",
 		error: { _tag: "SearchProviderRateLimited", provider: "exa", retryAfterMs: 20_000 },
+	});
+});
+
+test("ExaSearchProvider surfaces Exa's JSON-RPC message on HTTP 429", async () => {
+	const endpoint = parsePublicHttpUrl("https://example.test/mcp");
+	const query = parseSearchQuery("example");
+	assert.equal(endpoint._tag, "ok");
+	assert.equal(query._tag, "ok");
+	const http = new RecordingHttpTextClient(ok({
+		status: 429,
+		statusText: "Too Many Requests",
+		headers: new Headers({ "content-type": "application/json" }),
+		bodyText: JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "You've hit Exa's free MCP rate limit." }, id: 1 }),
+		bytes: 100,
+	}));
+
+	const result = await new ExaSearchProvider(endpoint.value, http)
+		.search({ query: query.value, maxResults: 5, depth: "auto" });
+
+	assert.deepEqual(result, {
+		_tag: "err",
+		error: { _tag: "SearchProviderRateLimited", provider: "exa", safeMessage: "Exa (429): You've hit Exa's free MCP rate limit." },
+	});
+});
+
+test("ExaSearchProvider sends the API key as a bearer token only when configured", async () => {
+	const endpoint = parsePublicHttpUrl("https://example.test/mcp");
+	const query = parseSearchQuery("example");
+	assert.equal(endpoint._tag, "ok");
+	assert.equal(query._tag, "ok");
+	const response = ok({
+		status: 200,
+		statusText: "OK",
+		headers: new Headers({ "content-type": "application/json" }),
+		bodyText: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: LEGACY_PROVIDER_TEXT }] } }),
+		bytes: 100,
+	});
+	const anonymous = new RecordingHttpTextClient(response);
+	const authenticated = new RecordingHttpTextClient(response);
+
+	await new ExaSearchProvider(endpoint.value, anonymous).search({ query: query.value, maxResults: 5, depth: "auto" });
+	await new ExaSearchProvider(endpoint.value, authenticated, { apiKey: Redacted.make("secret-key") })
+		.search({ query: query.value, maxResults: 5, depth: "auto" });
+
+	assert.equal(anonymous.requests[0]?.headers["authorization"], undefined);
+	assert.equal(authenticated.requests[0]?.headers["authorization"], "Bearer secret-key");
+});
+
+test("ExaSearchProvider keeps the raw text when no results are recognized", async () => {
+	const endpoint = parsePublicHttpUrl("https://example.test/mcp");
+	const query = parseSearchQuery("example");
+	assert.equal(endpoint._tag, "ok");
+	assert.equal(query._tag, "ok");
+	const http = new RecordingHttpTextClient(ok({
+		status: 200,
+		statusText: "OK",
+		headers: new Headers({ "content-type": "application/json" }),
+		bodyText: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Something unexpected" }] } }),
+		bytes: 100,
+	}));
+
+	const result = await new ExaSearchProvider(endpoint.value, http)
+		.search({ query: query.value, maxResults: 5, depth: "auto" });
+
+	assert.deepEqual(result, {
+		_tag: "err",
+		error: { _tag: "SearchProviderNoRecognizedResults", provider: "exa", responseText: "Something unexpected" },
 	});
 });

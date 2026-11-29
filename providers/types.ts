@@ -23,11 +23,21 @@ export type SearchProviderError =
 		readonly retryAfterMs?: number;
 		readonly safeMessage?: string;
 	}
-	| { readonly _tag: "SearchProvidersRateLimited"; readonly providers: readonly SearchProviderName[] }
+	| {
+		readonly _tag: "SearchProvidersRateLimited";
+		readonly providers: readonly SearchProviderName[];
+		/** Milliseconds until the first provider leaves cooldown. */
+		readonly retryAfterMs: number;
+	}
 	| { readonly _tag: "SearchProviderResponseTooLarge"; readonly provider: SearchProviderName; readonly maxBytes: number }
 	| { readonly _tag: "SearchProviderProtocolInvalid"; readonly provider: SearchProviderName; readonly reason: string }
 	| { readonly _tag: "SearchProviderReturnedError"; readonly provider: SearchProviderName; readonly safeMessage: string }
-	| { readonly _tag: "SearchProviderNoRecognizedResults"; readonly provider: SearchProviderName }
+	| {
+		readonly _tag: "SearchProviderNoRecognizedResults";
+		readonly provider: SearchProviderName;
+		/** Raw provider text, kept so the adapter can save it for diagnosis. */
+		readonly responseText?: string;
+	}
 	| { readonly _tag: "SearchProviderCancelled"; readonly provider: SearchProviderName; readonly cause?: unknown };
 
 /** Anything that can answer a search: a single backend or a composition of backends. */

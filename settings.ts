@@ -1,3 +1,4 @@
+import { Redacted } from "./redacted.ts";
 import {
 	parsePublicHttpUrl,
 	type PublicHttpUrl,
@@ -96,6 +97,8 @@ export function parseEnumSetting<T extends string>(
 export const EXA_ENDPOINT_ENVIRONMENT_VARIABLE = "PI_WEB_TOOLS_EXA_ENDPOINT";
 export const SEARCH_PROVIDER_ENVIRONMENT_VARIABLE = "PI_WEB_TOOLS_SEARCH_PROVIDER";
 export const PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE = "PI_WEB_TOOLS_PARALLEL_ENDPOINT";
+export const EXA_API_KEY_ENVIRONMENT_VARIABLE = "PI_WEB_TOOLS_EXA_API_KEY";
+export const PARALLEL_API_KEY_ENVIRONMENT_VARIABLE = "PI_WEB_TOOLS_PARALLEL_API_KEY";
 
 /** Return web fetch settings that do not depend on search provider configuration. */
 export function getWebFetchSettings(): WebToolsSettings["fetch"] {
@@ -112,6 +115,11 @@ export function getWebFetchSettings(): WebToolsSettings["fetch"] {
 const SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES = {
 	exa: EXA_ENDPOINT_ENVIRONMENT_VARIABLE,
 	parallel: PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE,
+} as const satisfies Record<SearchProviderName, string>;
+
+const SEARCH_PROVIDER_API_KEY_ENVIRONMENT_VARIABLES = {
+	exa: EXA_API_KEY_ENVIRONMENT_VARIABLE,
+	parallel: PARALLEL_API_KEY_ENVIRONMENT_VARIABLE,
 } as const satisfies Record<SearchProviderName, string>;
 
 /**
@@ -150,7 +158,9 @@ function parseSearchProviderConfig(
 	environment: Readonly<Record<string, string | undefined>>,
 ): SearchProviderConfig {
 	const environmentVariable = SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES[name];
-	return { name, endpoint: parseSearchEndpoint(environment[environmentVariable] ?? "", environmentVariable) };
+	const endpoint = parseSearchEndpoint(environment[environmentVariable] ?? "", environmentVariable);
+	const apiKey = environment[SEARCH_PROVIDER_API_KEY_ENVIRONMENT_VARIABLES[name]]?.trim();
+	return apiKey ? { name, endpoint, apiKey: Redacted.make(apiKey) } : { name, endpoint };
 }
 
 function parseSearchEndpoint(input: string, environmentVariable: string): PublicHttpUrl {

@@ -25,6 +25,8 @@ export type ParseSearchQueryError = { readonly _tag: "EmptySearchQuery" };
 export interface SearchProviderConfig {
 	readonly name: SearchProviderName;
 	readonly endpoint: PublicHttpUrl;
+	/** Optional provider API key, sent as `Authorization: Bearer`; unlocks higher rate limits. */
+	readonly apiKey?: RedactedValue<string>;
 }
 
 export interface WebToolsSettings {

@@ -1,5 +1,7 @@
 import { err, ok, type Result } from "../result.ts";
-import { parsePublicHttpUrl } from "../types.ts";
+import type { Redacted } from "../redacted.ts";
+import { parsePublicHttpUrl, type PublicHttpUrl } from "../types.ts";
+import { bearerAuthorizationHeader, extractJsonRpcErrorMessage } from "./json-rpc-error.ts";
 import { rateLimitedErrorFromResponse } from "./rate-limit.ts";
 import type {
 	NamedSearchProvider,
@@ -26,8 +28,9 @@ export class ParallelSearchProvider implements NamedSearchProvider {
 	readonly name = "parallel" as const;
 
 	constructor(
-		private readonly endpoint: import("../types.ts").PublicHttpUrl,
+		private readonly endpoint: PublicHttpUrl,
 		private readonly http: HttpTextClient,
+		private readonly options: { readonly apiKey?: Redacted<string> } = {},
 	) {}
 
 	async search(
@@ -40,6 +43,7 @@ export class ParallelSearchProvider implements NamedSearchProvider {
 				headers: {
 					accept: "application/json, text/event-stream",
 					"content-type": "application/json",
+					...bearerAuthorizationHeader(this.options.apiKey),
 				},
 				body: {
 					jsonrpc: "2.0",
@@ -60,7 +64,7 @@ export class ParallelSearchProvider implements NamedSearchProvider {
 
 		if (response._tag === "err") return err(mapHttpClientError(response.error));
 		if (response.value.status < 200 || response.value.status >= 300) {
-			const providerMessage = extractParallelErrorMessage(response.value.bodyText);
+			const providerMessage = extractJsonRpcErrorMessage(response.value.bodyText);
 			const safeMessage = providerMessage
 				? `Search request failed (${response.value.status}): ${providerMessage}`
 				: undefined;
@@ -76,7 +80,7 @@ export class ParallelSearchProvider implements NamedSearchProvider {
 			return err({ _tag: "SearchProviderStatusRejected", provider: this.name, status: response.value.status });
 		}
 
-		const rpcErrorMessage = extractParallelErrorMessage(response.value.bodyText);
+		const rpcErrorMessage = extractJsonRpcErrorMessage(response.value.bodyText);
 		if (rpcErrorMessage) {
 			return err({ _tag: "SearchProviderReturnedError", provider: this.name, safeMessage: `Parallel: ${rpcErrorMessage}` });
 		}
@@ -87,22 +91,6 @@ export class ParallelSearchProvider implements NamedSearchProvider {
 		}
 		return ok({ provider: this.name, results: parsed.value.slice(0, input.maxResults) });
 	}
-}
-
-const MAX_PROVIDER_ERROR_MESSAGE_CHARS = 400;
-
-/** Extract `error.message` from a Parallel (JSON-RPC style) error body, if present. */
-function extractParallelErrorMessage(body: string): string | undefined {
-	let envelope: unknown;
-	try {
-		envelope = JSON.parse(body);
-	} catch {
-		return undefined;
-	}
-	if (!isRecord(envelope) || !isRecord(envelope["error"])) return undefined;
-	const message = envelope["error"]["message"];
-	if (typeof message !== "string" || !message.trim()) return undefined;
-	return message.trim().slice(0, MAX_PROVIDER_ERROR_MESSAGE_CHARS);
 }
 
 function parseParallelResponse(body: string): Result<readonly NormalizedSearchResult[], string> {

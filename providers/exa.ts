@@ -1,5 +1,6 @@
 import { decodeTextBuffer, isAbortError, parseContentType, readBodyWithLimit } from "../network.ts";
 import { err, ok, type Result } from "../result.ts";
+import type { Redacted } from "../redacted.ts";
 import type { PublicHttpUrl } from "../types.ts";
 import {
 	encodeExaSearchRequest,
@@ -9,6 +10,7 @@ import {
 	type ExaProtocolParseError,
 } from "./exa-protocol.ts";
 import { parseExaSearchText } from "./exa-results.ts";
+import { bearerAuthorizationHeader, extractJsonRpcErrorMessage } from "./json-rpc-error.ts";
 import { rateLimitedErrorFromResponse } from "./rate-limit.ts";
 import type { NamedSearchProvider, SearchProviderError, SearchProviderRequest, SearchProviderSuccess } from "./types.ts";
 
@@ -100,6 +102,7 @@ export class ExaSearchProvider implements NamedSearchProvider {
 	constructor(
 		private readonly endpoint: PublicHttpUrl,
 		private readonly http: HttpTextClient,
+		private readonly options: { readonly apiKey?: Redacted<string> } = {},
 	) {}
 
 	/** Search Exa through its MCP endpoint and return normalized public-web results. */
@@ -113,6 +116,7 @@ export class ExaSearchProvider implements NamedSearchProvider {
 				headers: {
 					accept: "application/json, text/event-stream",
 					"content-type": "application/json",
+					...bearerAuthorizationHeader(this.options.apiKey),
 				},
 				body: encodeExaSearchRequest(input),
 				maxResponseBytes: MAX_SEARCH_RESPONSE_BYTES,
@@ -124,10 +128,12 @@ export class ExaSearchProvider implements NamedSearchProvider {
 			return err(mapHttpClientError(response.error));
 		}
 
-		const rateLimited = rateLimitedErrorFromResponse(this.name, response.value);
-		if (rateLimited) return err(rateLimited);
-
 		if (response.value.status < 200 || response.value.status >= 300) {
+			const providerMessage = extractJsonRpcErrorMessage(response.value.bodyText);
+			const safeMessage = providerMessage ? `Exa (${response.value.status}): ${providerMessage}` : undefined;
+			const rateLimited = rateLimitedErrorFromResponse(this.name, response.value, { safeMessage });
+			if (rateLimited) return err(rateLimited);
+			if (safeMessage) return err({ _tag: "SearchProviderReturnedError", provider: this.name, safeMessage });
 			return err({ _tag: "SearchProviderStatusRejected", provider: this.name, status: response.value.status });
 		}
 
@@ -150,7 +156,11 @@ export class ExaSearchProvider implements NamedSearchProvider {
 		const parsedResults = parseExaSearchText(searchText);
 
 		if (parsedResults.results.length === 0 && !parsedResults.explicitNoResults) {
-			return err({ _tag: "SearchProviderNoRecognizedResults", provider: this.name });
+			return err({
+				_tag: "SearchProviderNoRecognizedResults",
+				provider: this.name,
+				responseText: searchText || response.value.bodyText,
+			});
 		}
 
 		return ok({ provider: this.name, results: parsedResults.results.slice(0, input.maxResults) });

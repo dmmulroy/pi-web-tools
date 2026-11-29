@@ -44,45 +44,41 @@ const served = (provider: SearchProviderName) => ok({ provider, results: [] });
 const rateLimited = (provider: SearchProviderName, retryAfterMs?: number) =>
 	err({ _tag: "SearchProviderRateLimited" as const, provider, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) });
 
+const names = (providers: readonly { readonly name: SearchProviderName }[]) => providers.map((p) => p.name);
+const both = [{ name: "exa" as const }, { name: "parallel" as const }];
+
 test("SearchProviderCooldowns keeps priority order and skips providers in cooldown until they expire", () => {
 	const clock = new FakeClock();
 	const cooldowns = new SearchProviderCooldowns(clock.now);
-	const providers = [{ name: "exa" as const }, { name: "parallel" as const }];
 
-	assert.deepEqual(cooldowns.order(providers).map((p) => p.name), ["exa", "parallel"]);
+	assert.deepEqual(names(cooldowns.ready(both)), ["exa", "parallel"]);
 
-	cooldowns.markRateLimited("exa", 5_000);
-	assert.deepEqual(cooldowns.order(providers).map((p) => p.name), ["parallel"]);
+	assert.equal(cooldowns.markRateLimited("exa", 5_000), 5_000);
+	assert.deepEqual(names(cooldowns.ready(both)), ["parallel"]);
+	assert.equal(cooldowns.msUntilAnyReady(both), 0);
 
 	clock.time = 5_000;
-	assert.deepEqual(cooldowns.order(providers).map((p) => p.name), ["exa", "parallel"]);
+	assert.deepEqual(names(cooldowns.ready(both)), ["exa", "parallel"]);
 });
 
-test("SearchProviderCooldowns returns the soonest-recovering provider when all are cooling down", () => {
+test("SearchProviderCooldowns reports time until the soonest provider recovers", () => {
 	const clock = new FakeClock();
 	const cooldowns = new SearchProviderCooldowns(clock.now);
 	cooldowns.markRateLimited("exa", 30_000);
 	cooldowns.markRateLimited("parallel", 10_000);
 
-	assert.deepEqual(cooldowns.order([{ name: "exa" as const }, { name: "parallel" as const }]).map((p) => p.name), [
-		"parallel",
-	]);
+	assert.deepEqual(cooldowns.ready(both), []);
+	assert.equal(cooldowns.msUntilAnyReady(both), 10_000);
 });
 
 test("SearchProviderCooldowns applies the default and caps excessive Retry-After values", () => {
 	const clock = new FakeClock();
 	const cooldowns = new SearchProviderCooldowns(clock.now);
-	const exa = [{ name: "exa" as const }, { name: "parallel" as const }];
 
-	cooldowns.markRateLimited("exa");
-	clock.time = DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS - 1;
-	assert.deepEqual(cooldowns.order(exa).map((p) => p.name), ["parallel"]);
-	clock.time = DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS;
-	assert.deepEqual(cooldowns.order(exa).map((p) => p.name), ["exa", "parallel"]);
-
-	cooldowns.markRateLimited("exa", 24 * 60 * 60_000);
-	clock.time += MAX_SEARCH_PROVIDER_COOLDOWN_MS;
-	assert.deepEqual(cooldowns.order(exa).map((p) => p.name), ["exa", "parallel"]);
+	assert.equal(cooldowns.markRateLimited("exa"), DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS);
+	assert.equal(cooldowns.markRateLimited("exa", 24 * 60 * 60_000), MAX_SEARCH_PROVIDER_COOLDOWN_MS);
+	clock.time = MAX_SEARCH_PROVIDER_COOLDOWN_MS;
+	assert.deepEqual(names(cooldowns.ready(both)), ["exa", "parallel"]);
 });
 
 test("FailoverSearchProvider falls over on rate limit and reports the serving provider", async () => {
@@ -106,7 +102,21 @@ test("FailoverSearchProvider falls over on rate limit and reports the serving pr
 	assert.equal(exa.calls, 2);
 });
 
-test("FailoverSearchProvider does not fail over on non-rate-limit errors", async () => {
+test("FailoverSearchProvider falls over on unrecognized responses without a cooldown", async () => {
+	const exa = new ScriptedProvider("exa", [
+		err({ _tag: "SearchProviderNoRecognizedResults", provider: "exa", responseText: "???" }),
+		served("exa"),
+	]);
+	const parallel = new ScriptedProvider("parallel", [served("parallel")]);
+	const failover = new FailoverSearchProvider([exa, parallel], new SearchProviderCooldowns(() => 0));
+
+	const first = await failover.search(request);
+	assert.equal(first._tag === "ok" && first.value.provider, "parallel");
+	const second = await failover.search(request);
+	assert.equal(second._tag === "ok" && second.value.provider, "exa");
+});
+
+test("FailoverSearchProvider does not fail over on other errors", async () => {
 	const exa = new ScriptedProvider("exa", [err({ _tag: "SearchProviderStatusRejected", provider: "exa", status: 500 })]);
 	const parallel = new ScriptedProvider("parallel", [served("parallel")]);
 	const failover = new FailoverSearchProvider([exa, parallel], new SearchProviderCooldowns(() => 0));
@@ -118,12 +128,33 @@ test("FailoverSearchProvider does not fail over on non-rate-limit errors", async
 	assert.equal(parallel.calls, 0);
 });
 
-test("FailoverSearchProvider reports when every provider is rate limited", async () => {
-	const exa = new ScriptedProvider("exa", [rateLimited("exa")]);
-	const parallel = new ScriptedProvider("parallel", [rateLimited("parallel")]);
-	const failover = new FailoverSearchProvider([exa, parallel], new SearchProviderCooldowns(() => 0));
+test("FailoverSearchProvider reports when every provider is rate limited, then fails fast", async () => {
+	const clock = new FakeClock();
+	const exa = new ScriptedProvider("exa", [rateLimited("exa", 20_000)]);
+	const parallel = new ScriptedProvider("parallel", [rateLimited("parallel", 45_000)]);
+	const failover = new FailoverSearchProvider([exa, parallel], new SearchProviderCooldowns(clock.now));
+
+	const first = await failover.search(request);
+	assert.deepEqual(first, err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"], retryAfterMs: 20_000 }));
+
+	clock.time = 5_000;
+	const second = await failover.search(request);
+	assert.deepEqual(second, err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"], retryAfterMs: 15_000 }));
+	assert.equal(exa.calls + parallel.calls, 2, "no network calls while every provider is cooling down");
+});
+
+test("FailoverSearchProvider with one provider keeps the provider's own rate-limit message", async () => {
+	const exa = new ScriptedProvider("exa", [
+		err({ _tag: "SearchProviderRateLimited", provider: "exa", safeMessage: "Exa (429): get a key" }),
+	]);
+	const failover = new FailoverSearchProvider([exa], new SearchProviderCooldowns(() => 0));
 
 	const result = await failover.search(request);
 
-	assert.deepEqual(result, err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"] }));
+	assert.deepEqual(result, err({
+		_tag: "SearchProviderRateLimited",
+		provider: "exa",
+		safeMessage: "Exa (429): get a key",
+		retryAfterMs: DEFAULT_SEARCH_PROVIDER_COOLDOWN_MS,
+	}));
 });

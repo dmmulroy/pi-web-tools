@@ -1,5 +1,4 @@
 import { err, type Result } from "../result.ts";
-import type { SearchProviderName } from "../types.ts";
 import type { SearchProviderCooldowns } from "./search-provider-cooldowns.ts";
 import type {
 	NamedSearchProvider,
@@ -11,7 +10,12 @@ import type {
 
 /**
  * Try search providers in priority order, skipping any that are cooling down after a rate
- * limit. Only rate limits trigger failover; every other error is returned unchanged.
+ * limit. Also used with a single provider so repeated calls during a cooldown fail fast
+ * without hitting the network.
+ *
+ * - Rate limit: put the provider in cooldown and try the next one.
+ * - Unrecognized response: try the next one (no cooldown; it may be a one-off).
+ * - Any other error: return it unchanged.
  */
 export class FailoverSearchProvider implements SearchProvider {
 	constructor(
@@ -23,23 +27,39 @@ export class FailoverSearchProvider implements SearchProvider {
 		input: SearchProviderRequest,
 		options: { readonly signal?: AbortSignal } = {},
 	): Promise<Result<SearchProviderSuccess, SearchProviderError>> {
-		let lastRateLimit: SearchProviderError | undefined;
+		const ready = this.cooldowns.ready(this.providers);
+		if (ready.length === 0) return err(this.#allRateLimited());
 
-		for (const provider of this.cooldowns.order(this.providers)) {
+		let lastRateLimit: SearchProviderError | undefined;
+		let lastUnrecognized: SearchProviderError | undefined;
+
+		for (const provider of ready) {
 			const result = await provider.search(input, options);
-			if (result._tag === "ok" || result.error._tag !== "SearchProviderRateLimited") {
-				return result;
+			if (result._tag === "ok") return result;
+
+			const error = result.error;
+			if (error._tag === "SearchProviderRateLimited") {
+				const retryAfterMs = this.cooldowns.markRateLimited(provider.name, error.retryAfterMs);
+				lastRateLimit = { ...error, retryAfterMs };
+				continue;
 			}
-			this.cooldowns.markRateLimited(provider.name, result.error.retryAfterMs);
-			lastRateLimit = result.error;
+			if (error._tag === "SearchProviderNoRecognizedResults") {
+				lastUnrecognized = error;
+				continue;
+			}
+			return result;
 		}
 
-		// Reaching here means every provider is now cooling down.
+		if (lastUnrecognized) return err(lastUnrecognized);
 		if (this.providers.length === 1 && lastRateLimit) return err(lastRateLimit);
-		return err({ _tag: "SearchProvidersRateLimited", providers: this.providers.map(nameOf) });
+		return err(this.#allRateLimited());
 	}
-}
 
-function nameOf(provider: NamedSearchProvider): SearchProviderName {
-	return provider.name;
+	#allRateLimited(): SearchProviderError {
+		return {
+			_tag: "SearchProvidersRateLimited",
+			providers: this.providers.map((provider) => provider.name),
+			retryAfterMs: this.cooldowns.msUntilAnyReady(this.providers),
+		};
+	}
 }
