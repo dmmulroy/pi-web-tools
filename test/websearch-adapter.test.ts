@@ -6,7 +6,7 @@ import { createWebSearchTool } from "../websearch.ts";
 import { parsePublicHttpUrl } from "../types.ts";
 import type { WebToolsSettings } from "../types.ts";
 import type { ToolOutputStore, ToolOutputStoreError } from "../tool-output.ts";
-import type { NormalizedSearchResult, SearchProvider, SearchProviderError, SearchProviderRequest } from "../providers/types.ts";
+import type { SearchProvider, SearchProviderError, SearchProviderRequest, SearchProviderSuccess } from "../providers/types.ts";
 
 const endpoint = parsePublicHttpUrl("https://example.test/mcp");
 assert.equal(endpoint._tag, "ok");
@@ -22,8 +22,7 @@ const settings: WebToolsSettings = {
 	},
 	search: {
 		enabled: true,
-		provider: "exa",
-		endpoint: endpoint.value,
+		providers: [{ name: "exa", endpoint: endpoint.value }],
 		timeoutSeconds: 25,
 		defaultMaxResults: 8,
 		defaultDepth: "auto",
@@ -31,14 +30,12 @@ const settings: WebToolsSettings = {
 };
 
 class FakeProvider implements SearchProvider {
-	readonly name = "exa" as const;
-
-	constructor(private readonly response: Result<readonly NormalizedSearchResult[], SearchProviderError>) {}
+	constructor(private readonly response: Result<SearchProviderSuccess, SearchProviderError>) {}
 
 	async search(
 		_input: SearchProviderRequest,
 		_options?: { readonly signal?: AbortSignal },
-	): Promise<Result<readonly NormalizedSearchResult[], SearchProviderError>> {
+	): Promise<Result<SearchProviderSuccess, SearchProviderError>> {
 		return this.response;
 	}
 }
@@ -69,5 +66,18 @@ test("websearch execute throws safe message for provider protocol failures", asy
 	await assert.rejects(
 		tool.execute("id", { query: "example" }),
 		/Search provider returned an invalid response/,
+	);
+});
+
+test("websearch execute names every provider when all are rate limited", async () => {
+	const searchWeb = new SearchWeb({
+		settings: settings.search,
+		provider: new FakeProvider(err({ _tag: "SearchProvidersRateLimited", providers: ["exa", "parallel"] })),
+	});
+	const tool = createWebSearchTool({ settings: settings.search, searchWeb, outputStore: new UnusedOutputStore() });
+
+	await assert.rejects(
+		tool.execute("id", { query: "example" }),
+		/All configured search providers are rate limited \(exa, parallel\)/,
 	);
 });

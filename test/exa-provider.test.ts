@@ -51,7 +51,8 @@ test("ExaSearchProvider sends fast when deep is requested", async () => {
 	const result = await provider.search({ query: query.value, maxResults: 5, depth: "deep" });
 
 	assert.equal(result._tag, "ok");
-	assert.equal(result.value.length, 1);
+	assert.equal(result.value.provider, "exa");
+	assert.equal(result.value.results.length, 1);
 	const requestBody = http.requests[0]?.body;
 	assert.ok(isEncodedExaRequest(requestBody));
 	assert.equal(requestBody.params.arguments.type, "fast");
@@ -95,3 +96,25 @@ function isEncodedExaRequest(value: unknown): value is { readonly params: { read
 		typeof value.params.arguments.type === "string"
 	);
 }
+
+test("ExaSearchProvider maps HTTP 429 to a rate-limit error with Retry-After", async () => {
+	const endpoint = parsePublicHttpUrl("https://example.test/mcp");
+	const query = parseSearchQuery("example");
+	assert.equal(endpoint._tag, "ok");
+	assert.equal(query._tag, "ok");
+	const http = new RecordingHttpTextClient(ok({
+		status: 429,
+		statusText: "Too Many Requests",
+		headers: new Headers({ "retry-after": "20" }),
+		bodyText: "",
+		bytes: 0,
+	}));
+
+	const result = await new ExaSearchProvider(endpoint.value, http)
+		.search({ query: query.value, maxResults: 5, depth: "auto" });
+
+	assert.deepEqual(result, {
+		_tag: "err",
+		error: { _tag: "SearchProviderRateLimited", provider: "exa", retryAfterMs: 20_000 },
+	});
+});

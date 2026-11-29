@@ -2,6 +2,7 @@ import {
 	parsePublicHttpUrl,
 	type PublicHttpUrl,
 	type SearchDepth,
+	type SearchProviderConfig,
 	type SearchProviderName,
 	type WebFetchFormat,
 	type WebToolsSettings,
@@ -108,31 +109,48 @@ export function getWebFetchSettings(): WebToolsSettings["fetch"] {
 	};
 }
 
-/** Parse search provider settings from the process environment. */
+const SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES = {
+	exa: EXA_ENDPOINT_ENVIRONMENT_VARIABLE,
+	parallel: PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE,
+} as const satisfies Record<SearchProviderName, string>;
+
+/**
+ * Parse search provider settings from the process environment. The provider selected by
+ * PI_WEB_TOOLS_SEARCH_PROVIDER is primary and must have an endpoint; every other provider
+ * with a configured endpoint is appended as a rate-limit fallback.
+ */
 export function getWebSearchSettings(
 	environment: Readonly<Record<string, string | undefined>> = process.env,
 ): WebToolsSettings["search"] {
-	const provider = parseEnumSetting(
+	const primary = parseEnumSetting(
 		environment[SEARCH_PROVIDER_ENVIRONMENT_VARIABLE],
 		SEARCH_PROVIDERS,
 		DEFAULTS.searchProvider,
 	);
-	const endpointVariable = provider === "parallel"
-		? PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE
-		: EXA_ENDPOINT_ENVIRONMENT_VARIABLE;
-	const endpoint = environment[endpointVariable];
-	if (!endpoint?.trim()) {
-		throw new Error(`Pi Web Tools configuration error: ${endpointVariable} is required for websearch`);
+	const primaryEndpointVariable = SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES[primary];
+	if (!environment[primaryEndpointVariable]?.trim()) {
+		throw new Error(`Pi Web Tools configuration error: ${primaryEndpointVariable} is required for websearch`);
 	}
+
+	const fallbacks = SEARCH_PROVIDERS
+		.filter((name) => name !== primary && environment[SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES[name]]?.trim())
+		.map((name) => parseSearchProviderConfig(name, environment));
 
 	return {
 		enabled: true,
-		provider,
-		endpoint: parseSearchEndpoint(endpoint, endpointVariable),
+		providers: [parseSearchProviderConfig(primary, environment), ...fallbacks],
 		timeoutSeconds: DEFAULTS.searchTimeoutSeconds,
 		defaultMaxResults: DEFAULTS.searchDefaultMaxResults,
 		defaultDepth: DEFAULTS.searchDefaultDepth,
 	};
+}
+
+function parseSearchProviderConfig(
+	name: SearchProviderName,
+	environment: Readonly<Record<string, string | undefined>>,
+): SearchProviderConfig {
+	const environmentVariable = SEARCH_PROVIDER_ENDPOINT_ENVIRONMENT_VARIABLES[name];
+	return { name, endpoint: parseSearchEndpoint(environment[environmentVariable] ?? "", environmentVariable) };
 }
 
 function parseSearchEndpoint(input: string, environmentVariable: string): PublicHttpUrl {

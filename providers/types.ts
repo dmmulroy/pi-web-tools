@@ -8,22 +8,39 @@ export interface SearchProviderRequest {
 	readonly depth: SearchDepth;
 }
 
+/** Search results plus the provider that actually served them (which may differ from the one asked first). */
+export interface SearchProviderSuccess {
+	readonly provider: SearchProviderName;
+	readonly results: readonly NormalizedSearchResult[];
+}
+
 export type SearchProviderError =
 	| { readonly _tag: "SearchProviderUnavailable"; readonly provider: SearchProviderName; readonly cause: unknown }
 	| { readonly _tag: "SearchProviderStatusRejected"; readonly provider: SearchProviderName; readonly status: number }
+	| {
+		readonly _tag: "SearchProviderRateLimited";
+		readonly provider: SearchProviderName;
+		readonly retryAfterMs?: number;
+		readonly safeMessage?: string;
+	}
+	| { readonly _tag: "SearchProvidersRateLimited"; readonly providers: readonly SearchProviderName[] }
 	| { readonly _tag: "SearchProviderResponseTooLarge"; readonly provider: SearchProviderName; readonly maxBytes: number }
 	| { readonly _tag: "SearchProviderProtocolInvalid"; readonly provider: SearchProviderName; readonly reason: string }
 	| { readonly _tag: "SearchProviderReturnedError"; readonly provider: SearchProviderName; readonly safeMessage: string }
 	| { readonly _tag: "SearchProviderNoRecognizedResults"; readonly provider: SearchProviderName }
 	| { readonly _tag: "SearchProviderCancelled"; readonly provider: SearchProviderName; readonly cause?: unknown };
 
+/** Anything that can answer a search: a single backend or a composition of backends. */
 export interface SearchProvider {
-	readonly name: SearchProviderName;
-
 	search(
 		input: SearchProviderRequest,
 		options?: { readonly signal?: AbortSignal },
-	): Promise<Result<readonly NormalizedSearchResult[], SearchProviderError>>;
+	): Promise<Result<SearchProviderSuccess, SearchProviderError>>;
+}
+
+/** A single search backend with a stable identity (used for cooldown tracking). */
+export interface NamedSearchProvider extends SearchProvider {
+	readonly name: SearchProviderName;
 }
 
 export type SearchRequest = SearchProviderRequest;

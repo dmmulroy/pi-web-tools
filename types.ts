@@ -22,6 +22,11 @@ export type ParsePublicHttpUrlError =
 
 export type ParseSearchQueryError = { readonly _tag: "EmptySearchQuery" };
 
+export interface SearchProviderConfig {
+	readonly name: SearchProviderName;
+	readonly endpoint: PublicHttpUrl;
+}
+
 export interface WebToolsSettings {
 	readonly fetch: {
 		readonly defaultFormat: WebFetchFormat;
@@ -33,8 +38,8 @@ export interface WebToolsSettings {
 	};
 	readonly search: {
 		readonly enabled: boolean;
-		readonly provider: SearchProviderName;
-		readonly endpoint: PublicHttpUrl;
+		/** Configured providers in priority order; the first is primary, the rest are rate-limit fallbacks. */
+		readonly providers: readonly [SearchProviderConfig, ...SearchProviderConfig[]];
 		readonly timeoutSeconds: number;
 		readonly defaultMaxResults: number;
 		readonly defaultDepth: SearchDepth;

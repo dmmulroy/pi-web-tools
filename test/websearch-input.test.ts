@@ -7,8 +7,7 @@ const endpoint = mustParsePublicHttpUrl("https://example.test/mcp");
 
 const testSearchSettings: WebToolsSettings["search"] = {
 	enabled: true,
-	provider: "exa",
-	endpoint,
+	providers: [{ name: "exa", endpoint }],
 	timeoutSeconds: 25,
 	defaultMaxResults: 8,
 	defaultDepth: "auto",

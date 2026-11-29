@@ -79,6 +79,8 @@ export PI_WEB_TOOLS_SEARCH_PROVIDER="parallel"
 export PI_WEB_TOOLS_PARALLEL_ENDPOINT="https://your-parallel-endpoint.example/mcp"
 ```
 
+If endpoints for both providers are set, the one selected by `PI_WEB_TOOLS_SEARCH_PROVIDER` (Exa by default) is primary and the other is a fallback. When a provider returns HTTP 429, searches switch to the other provider for the `Retry-After` duration (60 seconds by default, at most 10 minutes), then return to the primary. Other errors do not trigger failover.
+
 `webfetch` does not require these variables. Per-call arguments can override `webfetch.format`, `webfetch.timeout`, `websearch.maxResults`, and `websearch.depth`.
 
 ## Development

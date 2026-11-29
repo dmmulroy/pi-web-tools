@@ -40,7 +40,7 @@ test("web search settings parse the Exa endpoint environment variable", () => {
 		[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/mcp",
 	});
 
-	assert.equal(settings.endpoint, "https://example.test/mcp");
+	assert.deepEqual(settings.providers, [{ name: "exa", endpoint: "https://example.test/mcp" }]);
 });
 
 test("web search settings parse Parallel provider configuration", () => {
@@ -49,8 +49,41 @@ test("web search settings parse Parallel provider configuration", () => {
 		[PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/parallel",
 	});
 
-	assert.equal(settings.provider, "parallel");
-	assert.equal(settings.endpoint, "https://example.test/parallel");
+	assert.deepEqual(settings.providers, [{ name: "parallel", endpoint: "https://example.test/parallel" }]);
+});
+
+test("web search settings append other configured providers as fallbacks after the primary", () => {
+	const settings = getWebSearchSettings({
+		[SEARCH_PROVIDER_ENVIRONMENT_VARIABLE]: "parallel",
+		[PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/parallel",
+		[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/exa",
+	});
+
+	assert.deepEqual(settings.providers.map((provider) => provider.name), ["parallel", "exa"]);
+});
+
+test("web search settings require the primary endpoint even when a fallback is configured", () => {
+	assert.throws(
+		() => getWebSearchSettings({
+			[SEARCH_PROVIDER_ENVIRONMENT_VARIABLE]: "parallel",
+			[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/exa",
+		}),
+		new Error(
+			`Pi Web Tools configuration error: ${PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE} is required for websearch`,
+		),
+	);
+});
+
+test("web search settings reject an invalid fallback endpoint without exposing its value", () => {
+	assert.throws(
+		() => getWebSearchSettings({
+			[EXA_ENDPOINT_ENVIRONMENT_VARIABLE]: "https://example.test/exa",
+			[PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE]: "not-a-url",
+		}),
+		new Error(
+			`Pi Web Tools configuration error: ${PARALLEL_ENDPOINT_ENVIRONMENT_VARIABLE} must be a public HTTP or HTTPS URL`,
+		),
+	);
 });
 
 test("web search settings require a configured Exa endpoint", () => {

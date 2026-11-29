@@ -1,6 +1,13 @@
 import { err, ok, type Result } from "../result.ts";
 import { parsePublicHttpUrl } from "../types.ts";
-import type { NormalizedSearchResult, SearchProvider, SearchProviderError, SearchProviderRequest } from "./types.ts";
+import { rateLimitedErrorFromResponse } from "./rate-limit.ts";
+import type {
+	NamedSearchProvider,
+	NormalizedSearchResult,
+	SearchProviderError,
+	SearchProviderRequest,
+	SearchProviderSuccess,
+} from "./types.ts";
 import {
 	MAX_SEARCH_RESPONSE_BYTES,
 	type HttpClientError,
@@ -15,7 +22,7 @@ interface ParallelSearchResultDto {
 }
 
 /** Search Parallel through its MCP endpoint and normalize its structured results. */
-export class ParallelSearchProvider implements SearchProvider {
+export class ParallelSearchProvider implements NamedSearchProvider {
 	readonly name = "parallel" as const;
 
 	constructor(
@@ -26,7 +33,7 @@ export class ParallelSearchProvider implements SearchProvider {
 	async search(
 		input: SearchProviderRequest,
 		options: { readonly signal?: AbortSignal } = {},
-	): Promise<Result<readonly NormalizedSearchResult[], SearchProviderError>> {
+	): Promise<Result<SearchProviderSuccess, SearchProviderError>> {
 		const response = await this.http.postJson(
 			{
 				url: this.endpoint,
@@ -54,11 +61,16 @@ export class ParallelSearchProvider implements SearchProvider {
 		if (response._tag === "err") return err(mapHttpClientError(response.error));
 		if (response.value.status < 200 || response.value.status >= 300) {
 			const providerMessage = extractParallelErrorMessage(response.value.bodyText);
-			if (providerMessage) {
+			const safeMessage = providerMessage
+				? `Search request failed (${response.value.status}): ${providerMessage}`
+				: undefined;
+			const rateLimited = rateLimitedErrorFromResponse(this.name, response.value, { safeMessage });
+			if (rateLimited) return err(rateLimited);
+			if (safeMessage) {
 				return err({
 					_tag: "SearchProviderReturnedError",
 					provider: this.name,
-					safeMessage: `Search request failed (${response.value.status}): ${providerMessage}`,
+					safeMessage,
 				});
 			}
 			return err({ _tag: "SearchProviderStatusRejected", provider: this.name, status: response.value.status });
@@ -73,7 +85,7 @@ export class ParallelSearchProvider implements SearchProvider {
 		if (parsed._tag === "err") {
 			return err({ _tag: "SearchProviderProtocolInvalid", provider: this.name, reason: parsed.error });
 		}
-		return ok(parsed.value.slice(0, input.maxResults));
+		return ok({ provider: this.name, results: parsed.value.slice(0, input.maxResults) });
 	}
 }
 

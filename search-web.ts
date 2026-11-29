@@ -26,7 +26,7 @@ export interface SearchWebDependencies {
 export class SearchWeb {
 	constructor(private readonly dependencies: SearchWebDependencies) {}
 
-	/** Execute a web search through the configured provider. */
+	/** Execute a web search through the configured provider (which may fail over internally). */
 	async search(
 		input: SearchWebInput,
 		options: { readonly signal?: AbortSignal } = {},
@@ -44,8 +44,8 @@ export class SearchWeb {
 			query: input.query,
 			depth: input.depth,
 			maxResults: input.maxResults,
-			provider: this.dependencies.provider.name,
-			results: providerResult.value,
+			provider: providerResult.value.provider,
+			results: providerResult.value.results,
 		});
 	}
 }

@@ -9,7 +9,8 @@ import {
 	type ExaProtocolParseError,
 } from "./exa-protocol.ts";
 import { parseExaSearchText } from "./exa-results.ts";
-import type { NormalizedSearchResult, SearchProvider, SearchProviderError, SearchProviderRequest } from "./types.ts";
+import { rateLimitedErrorFromResponse } from "./rate-limit.ts";
+import type { NamedSearchProvider, SearchProviderError, SearchProviderRequest, SearchProviderSuccess } from "./types.ts";
 
 export const MAX_SEARCH_RESPONSE_BYTES = 1 * 1024 * 1024;
 
@@ -93,7 +94,7 @@ export class FetchHttpTextClient implements HttpTextClient {
 	}
 }
 
-export class ExaSearchProvider implements SearchProvider {
+export class ExaSearchProvider implements NamedSearchProvider {
 	readonly name = "exa" as const;
 
 	constructor(
@@ -105,7 +106,7 @@ export class ExaSearchProvider implements SearchProvider {
 	async search(
 		input: SearchProviderRequest,
 		options: { readonly signal?: AbortSignal } = {},
-	): Promise<Result<readonly NormalizedSearchResult[], SearchProviderError>> {
+	): Promise<Result<SearchProviderSuccess, SearchProviderError>> {
 		const response = await this.http.postJson(
 			{
 				url: this.endpoint,
@@ -122,6 +123,9 @@ export class ExaSearchProvider implements SearchProvider {
 		if (response._tag === "err") {
 			return err(mapHttpClientError(response.error));
 		}
+
+		const rateLimited = rateLimitedErrorFromResponse(this.name, response.value);
+		if (rateLimited) return err(rateLimited);
 
 		if (response.value.status < 200 || response.value.status >= 300) {
 			return err({ _tag: "SearchProviderStatusRejected", provider: this.name, status: response.value.status });
@@ -149,7 +153,7 @@ export class ExaSearchProvider implements SearchProvider {
 			return err({ _tag: "SearchProviderNoRecognizedResults", provider: this.name });
 		}
 
-		return ok(parsedResults.results.slice(0, input.maxResults));
+		return ok({ provider: this.name, results: parsedResults.results.slice(0, input.maxResults) });
 	}
 }
 

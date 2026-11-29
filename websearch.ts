@@ -3,8 +3,10 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createOperationSignal, isOperationTimeoutError } from "./network.ts";
 import { FetchHttpTextClient, ExaSearchProvider } from "./providers/exa.ts";
+import { FailoverSearchProvider } from "./providers/failover.ts";
 import { ParallelSearchProvider } from "./providers/parallel.ts";
-import type { SearchProvider } from "./providers/types.ts";
+import { SearchProviderCooldowns } from "./providers/search-provider-cooldowns.ts";
+import type { NamedSearchProvider, SearchProvider } from "./providers/types.ts";
 import { appendExpandHint, appendExpandedPreview, getTextContent, type ExpandHintContext } from "./render.ts";
 import { SearchWeb, type SearchWebError } from "./search-web.ts";
 import { getWebSearchSettings, SEARCH_DEPTHS, type ToolInputParseError } from "./settings.ts";
@@ -18,7 +20,7 @@ import {
 	type WebSearchDetails,
 } from "./tool-output.ts";
 import { parseWebSearchToolParams } from "./websearch-input.ts";
-import type { ParseSearchQueryError, SearchDepth, WebToolsSettings } from "./types.ts";
+import type { ParseSearchQueryError, SearchDepth, SearchProviderConfig, WebToolsSettings } from "./types.ts";
 
 export { formatSearchResults };
 
@@ -36,6 +38,10 @@ interface RenderTheme {
 type WebSearchBoundaryError = ToolInputParseError | ParseSearchQueryError | SearchWebError | ToolOutputStoreError;
 
 export function createWebSearchTool(composition?: WebSearchToolComposition) {
+	// Built lazily (so configuration errors surface per call) and kept for the extension's
+	// lifetime so provider rate-limit cooldowns persist across calls. A throw leaves it unset.
+	let defaultComposition: WebSearchToolComposition | undefined;
+
 	return {
 		name: "websearch",
 		label: "Web Search",
@@ -66,7 +72,7 @@ export function createWebSearchTool(composition?: WebSearchToolComposition) {
 			signal?: AbortSignal,
 			onUpdate?: (update: PiToolResult<WebSearchDetails>) => void,
 		) {
-			const actualComposition = composition ?? createDefaultWebSearchComposition();
+			const actualComposition = composition ?? (defaultComposition ??= createDefaultWebSearchComposition());
 			const parsed = parseWebSearchToolParams(params, actualComposition.settings);
 			if (parsed._tag === "err") {
 				throw toWebSearchToolError(parsed.error);
@@ -79,7 +85,7 @@ export function createWebSearchTool(composition?: WebSearchToolComposition) {
 					query: parsed.value.query,
 					depth: parsed.value.depth,
 					maxResults: parsed.value.maxResults,
-					provider: actualComposition.settings.provider,
+					provider: actualComposition.settings.providers[0].name,
 					resultCount: 0,
 					results: [],
 				},
@@ -162,20 +168,32 @@ export function toWebSearchToolError(error: WebSearchBoundaryError): Error {
 
 function createDefaultWebSearchComposition(): WebSearchToolComposition {
 	const settings = getWebSearchSettings();
-	const provider = createSearchProvider(settings);
 	return {
 		settings,
-		searchWeb: new SearchWeb({ provider, settings }),
+		searchWeb: new SearchWeb({ provider: createSearchProvider(settings), settings }),
 		outputStore: new TempFileToolOutputStore(),
 	};
 }
 
-function createSearchProvider(settings: WebToolsSettings["search"]): SearchProvider {
-	switch (settings.provider) {
+/** Build the configured provider, wrapping multiple providers in rate-limit failover. */
+function createSearchProvider(
+	settings: WebToolsSettings["search"],
+	cooldowns: SearchProviderCooldowns = new SearchProviderCooldowns(),
+): SearchProvider {
+	const [primary, ...fallbacks] = settings.providers;
+	if (fallbacks.length === 0) return createNamedSearchProvider(primary);
+	return new FailoverSearchProvider(
+		[createNamedSearchProvider(primary), ...fallbacks.map(createNamedSearchProvider)],
+		cooldowns,
+	);
+}
+
+function createNamedSearchProvider(config: SearchProviderConfig): NamedSearchProvider {
+	switch (config.name) {
 		case "exa":
-			return new ExaSearchProvider(settings.endpoint, new FetchHttpTextClient());
+			return new ExaSearchProvider(config.endpoint, new FetchHttpTextClient());
 		case "parallel":
-			return new ParallelSearchProvider(settings.endpoint, new FetchHttpTextClient());
+			return new ParallelSearchProvider(config.endpoint, new FetchHttpTextClient());
 	}
 }
 
@@ -208,6 +226,10 @@ function renderSafeWebSearchError(error: WebSearchBoundaryError): string {
 			return "websearch is disabled in web-tools settings. Enable it to use this tool.";
 		case "SearchProviderUnavailable":
 			return "Search provider unavailable";
+		case "SearchProviderRateLimited":
+			return error.safeMessage ?? `Search rate limited by ${error.provider}; try again later`;
+		case "SearchProvidersRateLimited":
+			return `All configured search providers are rate limited (${error.providers.join(", ")}); try again later`;
 		case "SearchProviderStatusRejected":
 			return `Search request failed (${error.status})`;
 		case "SearchProviderResponseTooLarge":

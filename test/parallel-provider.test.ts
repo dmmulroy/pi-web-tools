@@ -51,8 +51,9 @@ test("ParallelSearchProvider sends web_search and parses structured results", as
 	const result = await provider.search({ query: query.value, maxResults: 5, depth: "auto" });
 
 	assert.equal(result._tag, "ok");
-	assert.equal(result.value[0]?.url, "https://example.com/");
-	assert.equal(result.value[0]?.snippet, "Example excerpt.");
+	assert.equal(result.value.provider, "parallel");
+	assert.equal(result.value.results[0]?.url, "https://example.com/");
+	assert.equal(result.value.results[0]?.snippet, "Example excerpt.");
 	assert.deepEqual(http.requests[0]?.body, {
 		jsonrpc: "2.0",
 		id: 1,
@@ -109,6 +110,6 @@ test("ParallelSearchProvider surfaces the provider message on HTTP 429", async (
 		.search({ query: query.value, maxResults: 5, depth: "auto" });
 
 	assert.equal(result._tag, "err");
-	assert.equal(result.error._tag, "SearchProviderReturnedError");
+	assert.equal(result.error._tag, "SearchProviderRateLimited");
 	assert.match((result.error as { safeMessage: string }).safeMessage, /429.*free-tier rate limit/);
 });
