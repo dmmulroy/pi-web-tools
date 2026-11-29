@@ -33,7 +33,13 @@ export type PublicWebError =
 	| { readonly _tag: "RedirectLocationInvalid" }
 	| { readonly _tag: "RedirectLimitExceeded"; readonly url: PublicHttpUrl; readonly maxRedirects: number }
 	| { readonly _tag: "RedirectProtocolUnsupported"; readonly protocol: string }
-	| { readonly _tag: "HttpStatusRejected"; readonly status: number; readonly statusText: string }
+	| {
+		readonly _tag: "HttpStatusRejected";
+		/** The URL that returned the status (after redirects). */
+		readonly url: PublicHttpUrl;
+		readonly status: number;
+		readonly statusText: string;
+	}
 	| { readonly _tag: "ResponseTooLarge"; readonly maxBytes: number };
 
 export interface PublicWebClient {

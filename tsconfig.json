@@ -28,6 +28,8 @@
     "./render.ts",
     "./tool-output.ts",
     "./webfetch.ts",
+    "./http-status-hints.ts",
+    "./pdf.ts",
     "./websearch.ts",
     "./providers/**/*.ts",
     "./test/**/*.ts"

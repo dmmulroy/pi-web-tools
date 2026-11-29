@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ok, type Result } from "../result.ts";
+import { err, ok, type Result } from "../result.ts";
+import type { PdfTextExtractionError, PdfTextExtractor } from "../pdf.ts";
 import { FetchPage } from "../fetch-page.ts";
 import { parsePublicHttpUrl, type WebToolsSettings } from "../types.ts";
 import type { PublicWebClient, PublicWebError, PublicWebRequest, PublicWebResponse } from "../public-web-client.ts";
@@ -15,6 +16,19 @@ const testFetchSettings: WebToolsSettings["fetch"] = {
 	maxRedirects: 5,
 	fallbackUserAgent: "opencode",
 };
+
+class FakePdfTextExtractor implements PdfTextExtractor {
+	readonly inputs: Buffer[] = [];
+
+	constructor(private readonly response: Result<readonly string[], PdfTextExtractionError>) {}
+
+	async extractText(pdf: Buffer): Promise<Result<readonly string[], PdfTextExtractionError>> {
+		this.inputs.push(pdf);
+		return this.response;
+	}
+}
+
+const unusedPdf = new FakePdfTextExtractor(err({ _tag: "PdfExtractionFailed", cause: "unused" }));
 
 class FakePublicWebClient implements PublicWebClient {
 	readonly requests: PublicWebRequest[] = [];
@@ -32,7 +46,7 @@ class FakePublicWebClient implements PublicWebClient {
 
 test("FetchPage returns text responses unchanged", async () => {
 	const publicWeb = new FakePublicWebClient(ok(response("text/plain; charset=utf-8", "Plain text.")));
-	const service = new FetchPage({ publicWeb, settings: testFetchSettings });
+	const service = new FetchPage({ publicWeb, pdf: unusedPdf, settings: testFetchSettings });
 
 	const result = await service.fetch({ url: requestUrl, format: "text" });
 
@@ -46,7 +60,7 @@ test("FetchPage converts HTML to markdown when requested", async () => {
 	const publicWeb = new FakePublicWebClient(
 		ok(response("text/html; charset=utf-8", "<html><body><main><h1>Hello</h1><p>World</p></main></body></html>")),
 	);
-	const service = new FetchPage({ publicWeb, settings: testFetchSettings });
+	const service = new FetchPage({ publicWeb, pdf: unusedPdf, settings: testFetchSettings });
 
 	const result = await service.fetch({ url: requestUrl, format: "markdown" });
 
@@ -58,7 +72,7 @@ test("FetchPage converts HTML to markdown when requested", async () => {
 
 test("FetchPage returns raster image content", async () => {
 	const publicWeb = new FakePublicWebClient(ok(response("image/png", Buffer.from([1, 2, 3]))));
-	const service = new FetchPage({ publicWeb, settings: testFetchSettings });
+	const service = new FetchPage({ publicWeb, pdf: unusedPdf, settings: testFetchSettings });
 
 	const result = await service.fetch({ url: requestUrl, format: "markdown" });
 
@@ -69,7 +83,7 @@ test("FetchPage returns raster image content", async () => {
 
 test("FetchPage rejects unsupported binary content", async () => {
 	const publicWeb = new FakePublicWebClient(ok(response("application/octet-stream", Buffer.from([1, 2, 3]))));
-	const service = new FetchPage({ publicWeb, settings: testFetchSettings });
+	const service = new FetchPage({ publicWeb, pdf: unusedPdf, settings: testFetchSettings });
 
 	const result = await service.fetch({ url: requestUrl, format: "markdown" });
 
@@ -99,3 +113,60 @@ function mustParsePublicHttpUrl(input: string) {
 	}
 	return parsed.value;
 }
+
+test("FetchPage extracts PDF text when the response declares application/pdf", async () => {
+	const pdfBytes = Buffer.from("%PDF-1.4 fake");
+	const pdf = new FakePdfTextExtractor(ok(["First page", "Second page"]));
+	const service = new FetchPage({
+		publicWeb: new FakePublicWebClient(ok(response("application/pdf", pdfBytes))),
+		pdf,
+		settings: testFetchSettings,
+	});
+
+	const result = await service.fetch({ url: requestUrl, format: "markdown" });
+
+	assert.equal(result._tag, "ok");
+	assert.equal(result.value._tag, "Text");
+	assert.equal(result.value.mime, "application/pdf");
+	assert.equal(
+		result.value._tag === "Text" && result.value.text,
+		"--- Page 1 of 2 ---\n\nFirst page\n\n--- Page 2 of 2 ---\n\nSecond page",
+	);
+	assert.deepEqual(pdf.inputs, [pdfBytes]);
+});
+
+test("FetchPage detects PDFs served as application/octet-stream by their magic bytes", async () => {
+	const service = new FetchPage({
+		publicWeb: new FakePublicWebClient(ok(response("application/octet-stream", Buffer.from("%PDF-1.7 ...")))),
+		pdf: new FakePdfTextExtractor(ok(["Only page"])),
+		settings: testFetchSettings,
+	});
+
+	const result = await service.fetch({ url: requestUrl, format: "text" });
+
+	assert.equal(result._tag === "ok" && result.value._tag === "Text" && result.value.text, "Only page");
+});
+
+test("FetchPage still rejects non-PDF binary content", async () => {
+	const service = new FetchPage({
+		publicWeb: new FakePublicWebClient(ok(response("application/octet-stream", Buffer.from([0, 1, 2, 3])))),
+		pdf: unusedPdf,
+		settings: testFetchSettings,
+	});
+
+	const result = await service.fetch({ url: requestUrl, format: "markdown" });
+
+	assert.deepEqual(result, err({ _tag: "UnsupportedBinaryContent", mime: "application/octet-stream" }));
+});
+
+test("FetchPage returns PDF extraction errors", async () => {
+	const service = new FetchPage({
+		publicWeb: new FakePublicWebClient(ok(response("application/pdf", Buffer.from("%PDF-")))),
+		pdf: new FakePdfTextExtractor(err({ _tag: "PdfHasNoText", pages: 3 })),
+		settings: testFetchSettings,
+	});
+
+	const result = await service.fetch({ url: requestUrl, format: "markdown" });
+
+	assert.deepEqual(result, err({ _tag: "PdfHasNoText", pages: 3 }));
+});

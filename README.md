@@ -45,9 +45,11 @@ Defaults and behavior:
 - blocks private and local hosts and IP addresses
 - follows at most five redirects
 - rejects URL credentials and unsupported binary content
+- extracts PDF text, one marked section per page, including PDFs served as `application/octet-stream`
 - returns PNG, JPEG, GIF, and WebP images inline
 - limits responses to 5 MB
 - retries Cloudflare challenge responses with a browser-like fallback user agent
+- adds guidance to 404, 401/403, and 429 errors, for example telling the model to use websearch instead of guessing GitHub raw URLs
 
 ### `websearch`
 
@@ -62,6 +64,8 @@ Defaults and behavior:
 - returns up to eight results
 - defaults to Exa and optionally supports Parallel
 - limits provider responses to 1 MB
+- fails immediately, with how long to wait, while every configured provider is rate limited
+- saves the raw provider response to a temporary file when it can't be parsed
 - truncates large tool output and saves the complete output to a temporary file
 
 ## Configuration
@@ -79,7 +83,14 @@ export PI_WEB_TOOLS_SEARCH_PROVIDER="parallel"
 export PI_WEB_TOOLS_PARALLEL_ENDPOINT="https://your-parallel-endpoint.example/mcp"
 ```
 
-If endpoints for both providers are set, the one selected by `PI_WEB_TOOLS_SEARCH_PROVIDER` (Exa by default) is primary and the other is a fallback. When a provider returns HTTP 429, searches switch to the other provider for the `Retry-After` duration (60 seconds by default, at most 10 minutes), then return to the primary. Other errors do not trigger failover.
+Anonymous free-tier endpoints are rate limited heavily. Set an API key to raise the limits; it is sent as `Authorization: Bearer` and is never shown in output:
+
+```bash
+export PI_WEB_TOOLS_EXA_API_KEY="..."        # https://dashboard.exa.ai/api-keys
+export PI_WEB_TOOLS_PARALLEL_API_KEY="..."   # https://platform.parallel.ai
+```
+
+If endpoints for both providers are set, the one selected by `PI_WEB_TOOLS_SEARCH_PROVIDER` (Exa by default) is primary and the other is a fallback. When a provider returns HTTP 429, searches switch to the other provider for the `Retry-After` duration (60 seconds by default, at most 10 minutes), then return to the primary. Searches also fail over when a provider's response can't be parsed (without a cooldown). Other errors do not trigger failover.
 
 `webfetch` does not require these variables. Per-call arguments can override `webfetch.format`, `webfetch.timeout`, `websearch.maxResults`, and `websearch.depth`.
 

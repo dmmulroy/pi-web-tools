@@ -1,5 +1,6 @@
 import { htmlToMarkdown, htmlToText, isPoorMarkdownConversion } from "./html.ts";
 import { decodeTextBuffer, parseContentType } from "./network.ts";
+import { formatPdfPages, isPdfResponse, type PdfTextExtractionError, type PdfTextExtractor } from "./pdf.ts";
 import type { PublicWebClient, PublicWebError } from "./public-web-client.ts";
 import { err, ok, type Result } from "./result.ts";
 import type { PublicHttpUrl, WebFetchFormat, WebToolsSettings } from "./types.ts";
@@ -42,10 +43,12 @@ export type FetchPageResult =
 export type FetchPageError =
 	| PublicWebError
 	| { readonly _tag: "UnsupportedBinaryContent"; readonly mime?: string }
-	| { readonly _tag: "HtmlConversionFailed"; readonly cause: unknown };
+	| { readonly _tag: "HtmlConversionFailed"; readonly cause: unknown }
+	| PdfTextExtractionError;
 
 export interface FetchPageDependencies {
 	readonly publicWeb: PublicWebClient;
+	readonly pdf: PdfTextExtractor;
 	readonly settings: WebToolsSettings["fetch"];
 }
 
@@ -85,6 +88,25 @@ export class FetchPage {
 				contentType: parsedContentType.contentType,
 				bytes: response.value.bytes,
 				data: response.value.body,
+			});
+		}
+
+		if (parsedContentType.kind === "binary" && isPdfResponse(parsedContentType.mime, response.value.body)) {
+			const pages = await this.dependencies.pdf.extractText(response.value.body);
+			if (pages._tag === "err") {
+				return pages;
+			}
+			return ok({
+				_tag: "Text",
+				requestedUrl: response.value.requestedUrl,
+				finalUrl: response.value.finalUrl,
+				format: input.format,
+				status: response.value.status,
+				mime: "application/pdf",
+				contentType: parsedContentType.contentType,
+				decoder: "pdf",
+				bytes: response.value.bytes,
+				text: formatPdfPages(pages.value),
 			});
 		}
 

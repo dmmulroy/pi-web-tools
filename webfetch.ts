@@ -3,6 +3,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { FetchPage, type FetchPageError } from "./fetch-page.ts";
+import { getHttpStatusHint } from "./http-status-hints.ts";
+import { UnpdfTextExtractor } from "./pdf.ts";
 import { createOperationSignal, FetchPublicWebClient, isOperationTimeoutError } from "./network.ts";
 import { appendExpandHint, appendExpandedPreview, getTextContent, type ExpandHintContext } from "./render.ts";
 import { getWebFetchSettings, WEB_FETCH_FORMATS, type ToolInputParseError } from "./settings.ts";
@@ -43,8 +45,8 @@ export function createWebFetchTool(composition?: WebFetchToolComposition) {
 		name: "webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch a single URL and return readable markdown, text, raw HTML/source, or an inline raster image.",
-		promptSnippet: "Fetch one public URL as markdown, text, html, or an inline raster image",
+			"Fetch a single URL and return readable markdown, text, raw HTML/source, PDF text, or an inline raster image.",
+		promptSnippet: "Fetch one public URL as markdown, text, html, PDF text, or an inline raster image",
 		promptGuidelines: [
 			"Use webfetch when the user provides a URL or after websearch identifies a page to inspect.",
 			"Prefer webfetch format=markdown unless the user explicitly wants plain text or raw source.",
@@ -171,7 +173,7 @@ function createDefaultWebFetchComposition(): WebFetchToolComposition {
 	const settings = getWebFetchSettings();
 	return {
 		settings,
-		fetchPage: new FetchPage({ publicWeb: new FetchPublicWebClient(), settings }),
+		fetchPage: new FetchPage({ publicWeb: new FetchPublicWebClient(), pdf: new UnpdfTextExtractor(), settings }),
 		outputStore: new TempFileToolOutputStore(),
 	};
 }
@@ -225,14 +227,21 @@ function renderSafeWebFetchError(error: WebFetchBoundaryError): string {
 			return "Too many redirects while fetching URL";
 		case "RedirectProtocolUnsupported":
 			return "Redirected to unsupported protocol";
-		case "HttpStatusRejected":
-			return `Request failed (${error.status} ${error.statusText || ""})`.trim();
+		case "HttpStatusRejected": {
+			const summary = `Request failed (${`${error.status} ${error.statusText}`.trim()})`;
+			const hint = getHttpStatusHint(error.status, error.url);
+			return hint ? `${summary}. ${hint}` : summary;
+		}
 		case "ResponseTooLarge":
 			return `Response too large (${Math.floor(error.maxBytes / (1024 * 1024))}MB limit)`;
 		case "UnsupportedBinaryContent":
 			return `Unsupported binary content${error.mime ? ` (${error.mime})` : ""}. Try a more text-oriented URL.`;
 		case "HtmlConversionFailed":
 			return "HTML conversion failed";
+		case "PdfExtractionFailed":
+			return "PDF text extraction failed; the file may be corrupt or encrypted";
+		case "PdfHasNoText":
+			return `PDF has no extractable text (${error.pages} page${error.pages === 1 ? "" : "s"}); it is likely scanned images`;
 		case "TempFileWriteFailed":
 			return "Failed to write full webfetch output";
 	}

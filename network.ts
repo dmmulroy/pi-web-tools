@@ -403,7 +403,7 @@ export class FetchPublicWebClient implements PublicWebClient {
 
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);
-			return err({ _tag: "HttpStatusRejected", status: response.status, statusText: response.statusText });
+			return err({ _tag: "HttpStatusRejected", url: finalUrl, status: response.status, statusText: response.statusText });
 		}
 
 		const contentLength = response.headers.get("content-length");
