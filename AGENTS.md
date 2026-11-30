@@ -22,6 +22,8 @@ Effect 4 drifts from training data: before writing code against it, read the ins
 - Put runtime libraries in `dependencies` and Pi host packages in `peerDependencies`. Import
   `@effect/platform-node` modules by subpath (`@effect/platform-node/NodeDns`); its index pulls in
   undici, ws, and redis and slows Pi's startup.
+- Import heavy runtime libraries (HTML converters, `unpdf`) on first use with `import()`, never at
+  load; `test/conventions/startup-imports.test.ts` lists them and enforces it.
 - Source must stay runnable by Node's type stripping and Pi's jiti loader: no enums, namespaces, or
   parameter properties, and relative imports end in `.ts`.
 

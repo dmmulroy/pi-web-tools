@@ -3,7 +3,6 @@ import { Headers } from "effect/http";
 
 import { decodeTextBytes, parseContentType } from "../http/content-type.ts";
 import type { PublicHttpUrl } from "../http/public-http-url.ts";
-import { htmlToMarkdown, htmlToText, isPoorMarkdownConversion } from "./html.ts";
 import {
 	formatPdfPages,
 	isPdfResponse,
@@ -107,11 +106,19 @@ export const acceptHeaderForFormat = (format: WebFetchFormat): string => {
 	}
 };
 
-/** Converts served text to the requested format; only HTML is ever rewritten. */
+/**
+ * Converts served text to the requested format; only HTML is ever rewritten.
+ *
+ * **Details**
+ *
+ * The HTML converters (`./html.ts`: linkedom, Turndown, html-to-text) are imported on the first
+ * conversion, not at load: loading them eagerly added ~100ms to Pi's startup.
+ */
 const convertText = (text: string, kind: "html" | "text" | "svg", format: WebFetchFormat, baseUrl: PublicHttpUrl) =>
-	Effect.try({
-		try: () => {
+	Effect.tryPromise({
+		try: async () => {
 			if (kind !== "html" || format === "html") return text;
+			const { htmlToMarkdown, htmlToText, isPoorMarkdownConversion } = await import("./html.ts");
 			if (format === "text") return htmlToText(text, baseUrl);
 			const markdown = htmlToMarkdown(text, baseUrl);
 			// Table-heavy layouts convert to Markdown full of raw HTML; plain text reads better.
