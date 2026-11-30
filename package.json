@@ -1,53 +1,54 @@
 {
-  "name": "pi-web-tools",
-  "version": "0.1.0",
-  "description": "Public web fetch and search tools for Pi",
-  "type": "module",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/dmmulroy/pi-web-tools.git"
-  },
-  "keywords": [
-    "pi-package",
-    "pi-extension",
-    "web-fetch",
-    "web-search"
-  ],
-  "scripts": {
-    "check": "npm run typecheck && npm run test",
-    "test": "node --import tsx --test test/**/*.test.ts",
-    "typecheck": "tsc --noEmit"
-  },
-  "pi": {
-    "extensions": [
-      "./index.ts"
-    ]
-  },
-  "dependencies": {
-    "html-to-text": "^9.0.5",
-    "linkedom": "^0.18.12",
-    "turndown": "^7.2.0",
-    "turndown-plugin-gfm": "^1.0.2",
-    "unpdf": "^2.2.3"
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
-  },
-  "devDependencies": {
-    "@earendil-works/pi-ai": "^0.84.0",
-    "@earendil-works/pi-coding-agent": "^0.84.0",
-    "@earendil-works/pi-tui": "^0.84.0",
-    "@types/node": "^24.5.2",
-    "@types/turndown": "^5.0.5",
-    "tsx": "^4.20.5",
-    "typebox": "^1.1.38",
-    "typescript": "^5.9.2"
-  },
-  "engines": {
-    "node": ">=22.19.0"
-  }
+	"name": "pi-web-tools",
+	"version": "0.2.0",
+	"description": "Public web fetch and search tools for Pi",
+	"type": "module",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/dmmulroy/pi-web-tools.git"
+	},
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"web-fetch",
+		"web-search"
+	],
+	"scripts": {
+		"check": "npm run typecheck && npm run test",
+		"test": "vitest run",
+		"typecheck": "tsc --noEmit",
+		"trace": "node tools/trace-tool-call.ts",
+		"trace:collect": "node tools/otlp-collector.ts"
+	},
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"dependencies": {
+		"@effect/platform-node": "4.1.7",
+		"effect": "4.1.7",
+		"html-to-text": "^9.0.5",
+		"linkedom": "^0.18.12",
+		"turndown": "^7.2.0",
+		"turndown-plugin-gfm": "^1.0.2",
+		"unpdf": "^2.2.3"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-tui": "*"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "^1.7.0",
+		"@earendil-works/pi-tui": "^1.7.0",
+		"@effect/vitest": "4.1.7",
+		"@types/node": "^24.5.2",
+		"@types/turndown": "^5.0.5",
+		"typescript": "^5.9.2",
+		"vitest": "5.1.2"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
 }

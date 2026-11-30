@@ -42,7 +42,7 @@ Parameters:
 Defaults and behavior:
 
 - returns Markdown by default
-- blocks private and local hosts and IP addresses
+- blocks private and local hosts and IP addresses, at the first URL and at every redirect
 - follows at most five redirects
 - rejects URL credentials and unsupported binary content
 - extracts PDF text, one marked section per page, including PDFs served as `application/octet-stream`
@@ -92,6 +92,8 @@ export PI_WEB_TOOLS_PARALLEL_API_KEY="..."   # https://platform.parallel.ai
 
 If endpoints for both providers are set, the one selected by `PI_WEB_TOOLS_SEARCH_PROVIDER` (Exa by default) is primary and the other is a fallback. When a provider returns HTTP 429, searches switch to the other provider for the `Retry-After` duration (60 seconds by default, at most 10 minutes), then return to the primary. Searches also fail over when a provider's response can't be parsed (without a cooldown). Other errors do not trigger failover.
 
+`PI_WEB_TOOLS_SEARCH_PROVIDER` must be `exa` or `parallel`; any other value is a configuration error rather than a silent fallback to Exa. Configuration is read when `websearch` is first called, so restart Pi after changing it.
+
 `webfetch` does not require these variables. Per-call arguments can override `webfetch.format`, `webfetch.timeout`, `websearch.maxResults`, and `websearch.depth`.
 
 ## Development
@@ -100,8 +102,23 @@ Requires Node.js 22.19 or newer.
 
 ```bash
 npm install
-npm run check
+npm run check                                   # type check, then tests
+npm run trace -- webfetch https://example.com   # run one real call and print its trace
+npm run trace -- websearch "effect typescript"
 ```
+
+The code is written with [Effect](https://effect.website). [`docs/architecture.md`](./docs/architecture.md) describes the services and the rules the code follows.
+
+### Tracing
+
+Every tool call is one trace: each service method and each HTTP request is a span. To watch a real Pi session, start the bundled collector and point Pi at it:
+
+```bash
+npm run trace:collect
+PI_WEB_TOOLS_OTLP_ENDPOINT=http://127.0.0.1:4318 pi -e .
+```
+
+Any OTLP/HTTP collector works. Tracing is off when the variable is unset. Query string values, search queries, and API keys are never recorded. See [`docs/debugging-with-traces.md`](./docs/debugging-with-traces.md).
 
 ## License
 
