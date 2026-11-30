@@ -9,16 +9,19 @@ classes wired with `Layer`s, failures are typed, and cancellation is fiber inter
 
 ```text
 src/
-├── index.ts                 # Pi entry: one runner per tool, disposed on session_shutdown
+├── index.ts                 # Pi entry: registers the Effect-free definitions; loads the runtime on first call
 ├── pi/                      # the Pi boundary; the only code that imports Pi packages
+│   ├── webfetch-tool-definition.ts  # Effect-free: name, guidance, JSON Schema, renderers
+│   ├── websearch-tool-definition.ts # Effect-free: name, guidance, JSON Schema, renderers
+│   ├── web-tools-runtime.ts #   loaded on first call: one runner per tool, shared memo map
 │   ├── pi-tool-runner.ts    #   ManagedRuntime bridge: Exit → result, or thrown Error
 │   ├── pi-tool-arguments.ts #   Schema → JSON Schema parameters, and argument decoding
-│   ├── webfetch-tool.ts     #   tool definition, executeWebFetch, renderers, production layer
-│   ├── websearch-tool.ts    #   tool definition, executeWebSearch, renderers, production layer
+│   ├── webfetch-tool.ts     #   executeWebFetch, its argument Schema, production layer
+│   ├── websearch-tool.ts    #   executeWebSearch, its argument Schema, production layer
 │   ├── model-text-output.ts #   truncation to Pi's output limits
 │   ├── tool-output-store.ts #   ToolOutputStore: saves full output to a temp file
 │   ├── tool-deadline.ts     #   per-call time limit
-│   └── render.ts            #   shared terminal rendering helpers
+│   └── render.ts            #   Effect-free rendering helpers and the call-preview reader
 ├── fetch/
 │   ├── page-fetcher.ts            # PageFetcher: fetch + convert to text or image
 │   ├── public-web-client.ts       # PublicWebClient: guarded redirects, size limit, UA fallback
@@ -54,8 +57,9 @@ test/                        # mirrors src/, plus support/ and conventions/
 
 ```mermaid
 flowchart TD
-    index["index.ts"] --> fetchRunner["piToolRunner(webFetchToolLayer)"]
-    index --> searchRunner["piToolRunner(webSearchToolLayer)"]
+    index["index.ts"] -. "import() on first call" .-> runtime["web-tools-runtime.ts"]
+    runtime --> fetchRunner["piToolRunner(webFetchToolLayer)"]
+    runtime --> searchRunner["piToolRunner(webSearchToolLayer)"]
     fetchRunner --> PageFetcher
     fetchRunner --> ToolOutputStore
     searchRunner --> WebSearcher

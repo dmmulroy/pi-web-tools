@@ -1,5 +1,4 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Effect, type JsonSchema, Layer, Option, Schema } from "effect";
 
 import { webToolsTelemetryLayer } from "../observability/web-tools-telemetry.ts";
@@ -20,26 +19,32 @@ import {
 import { type WebSearchOutcome, WebSearcher, webSearcherLayer } from "../search/web-searcher.ts";
 import { fitTextToModelOutputLimits } from "./model-text-output.ts";
 import { clampToIntegerRange, type IntegerRange } from "./numeric-arguments.ts";
-import { toolArgumentsDecoder, toolArgumentsInvalid, toolParametersJsonSchema } from "./pi-tool-arguments.ts";
+import { toolArgumentsDecoder, toolArgumentsInvalid } from "./pi-tool-arguments.ts";
 import type { PiToolRunner } from "./pi-tool-runner.ts";
-import {
-	appendExpandedPreview,
-	appendExpandHint,
-	type RenderedContentBlock,
-	type RenderTheme,
-	textOfContent,
-	type ToolRenderHost,
-} from "./render.ts";
 import { withToolDeadline } from "./tool-deadline.ts";
 import { ToolOutputStore, toolOutputStoreLayer } from "./tool-output-store.ts";
+import { WEB_SEARCH_TOOL_NAME, webSearchToolDefinition } from "./websearch-tool-definition.ts";
 
-/** Name the model calls the tool by. */
-export const WEB_SEARCH_TOOL_NAME = "websearch";
+/** The name, renderers, and JSON Schema live in the Effect-free `websearch-tool-definition.ts`. */
+export {
+	renderWebSearchCall,
+	renderWebSearchResult,
+	WEB_SEARCH_TOOL_NAME,
+	webSearchParametersJsonSchema,
+} from "./websearch-tool-definition.ts";
 
 /** Result counts a `websearch` call may ask for through its `maxResults` argument. */
 export const WEB_SEARCH_MAX_RESULTS: IntegerRange = { min: 1, max: 20 };
 
-const WebSearchParameters = Schema.Struct({
+/**
+ * Effect Schema of `websearch`'s arguments, which calls are decoded with.
+ *
+ * **Details**
+ *
+ * Pi advertises the plain-data `webSearchParametersJsonSchema` instead, so registering the tool
+ * loads no Effect; `test/pi/websearch-tool.test.ts` checks that the two agree.
+ */
+export const WebSearchParameters = Schema.Struct({
 	query: Schema.String.annotate({ description: "Search query." }),
 	maxResults: Schema.optionalKey(
 		Schema.Finite.annotate({
@@ -54,14 +59,6 @@ const WebSearchParameters = Schema.Struct({
 });
 
 const decodeWebSearchArguments = toolArgumentsDecoder(WEB_SEARCH_TOOL_NAME, WebSearchParameters);
-
-/** Arguments as far as they are known while the model is still writing the tool call. */
-const WebSearchCallPreview = Schema.Struct({
-	query: Schema.optionalKey(Schema.String),
-	depth: Schema.optionalKey(Schema.String),
-	maxResults: Schema.optionalKey(Schema.Number),
-});
-const decodeWebSearchCallPreview = Schema.decodeUnknownOption(WebSearchCallPreview);
 
 const WebSearchDetails = Schema.Struct({
 	query: Schema.String,
@@ -241,74 +238,17 @@ export const webSearchToolLayer: Layer.Layer<WebSearchToolServices, WebSearchCon
 ).pipe(Layer.provideMerge(webToolsTelemetryLayer));
 
 /**
- * Creates the `websearch` tool definition registered with Pi.
+ * Creates the `websearch` tool definition, running calls on `runner`.
  *
- * @param runner - Runs the tool's effects; the extension owns and disposes it.
+ * @param runner - Runs the tool's effects; its owner disposes it.
  */
 export const webSearchTool = (
 	runner: PiToolRunner<WebSearchToolServices>,
-): ToolDefinition<JsonSchema.JsonSchema, WebSearchDetails> => ({
-	name: WEB_SEARCH_TOOL_NAME,
-	label: "Web Search",
-	description: "Search the public web for current information and candidate URLs to inspect with webfetch.",
-	promptSnippet: "Search the public web for current information and relevant URLs",
-	promptGuidelines: [
-		"Use websearch when the user needs current public-web information or when the right URL is not yet known.",
-		"After picking a promising result, use webfetch on that URL for deeper inspection.",
-	],
-	parameters: toolParametersJsonSchema(WebSearchParameters),
-
-	execute: (_toolCallId, rawArguments, signal, onUpdate) =>
+): ToolDefinition<JsonSchema.JsonSchema, WebSearchDetails> =>
+	webSearchToolDefinition((_toolCallId, rawArguments, signal, onUpdate) =>
 		runner.run(executeWebSearch(rawArguments, Option.fromNullishOr(onUpdate)), {
 			signal,
 			cancelledMessage: "Web search cancelled",
 			defectMessage: "Web search failed unexpectedly. This is a bug in pi-web-tools; use webfetch on known URLs for now.",
 		}),
-
-	renderCall: (rawArguments, theme) => renderWebSearchCall(rawArguments, theme),
-	renderResult: (result, options, theme, context) => renderWebSearchResult(result, options, theme, context),
-});
-
-/**
- * Draws the one-line summary of a `websearch` call.
- *
- * @param rawArguments - The call's arguments, which may be incomplete while the model writes them.
- */
-export const renderWebSearchCall = (rawArguments: unknown, theme: RenderTheme): Text => {
-	const preview = Option.getOrElse(decodeWebSearchCallPreview(rawArguments), () => ({}));
-	const query = theme.fg("accent", JSON.stringify("query" in preview ? preview.query : ""));
-	const depth = "depth" in preview && preview.depth !== "auto" ? theme.fg("muted", ` (${preview.depth})`) : "";
-	const limit = "maxResults" in preview ? theme.fg("dim", ` limit=${preview.maxResults}`) : "";
-	return new Text(`${theme.fg("toolTitle", theme.bold(`${WEB_SEARCH_TOOL_NAME} `))}${query}${depth}${limit}`, 0, 0);
-};
-
-/**
- * Draws a `websearch` result: a status line, and a results preview when expanded.
- *
- * @param result - Content and details of the result; `details` is absent when the call failed.
- * @param host - Pi's render context; `isError` marks a failed call.
- */
-export const renderWebSearchResult = (
-	result: { readonly content: ReadonlyArray<RenderedContentBlock>; readonly details?: WebSearchDetails | undefined },
-	options: { readonly expanded: boolean; readonly isPartial: boolean },
-	theme: RenderTheme,
-	host: ToolRenderHost,
-): Text => {
-	if (options.isPartial) return new Text(theme.fg("warning", "Searching..."), 0, 0);
-	if (host.isError === true) {
-		return new Text(theme.fg("error", `✗ ${textOfContent(result.content) || "Search failed"}`), 0, 0);
-	}
-
-	const details = result.details;
-	const summary = [
-		theme.fg("success", `✓ ${details?.resultCount ?? 0} results`),
-		details?.provider ? theme.fg("muted", ` (${details.provider})`) : "",
-		details?.truncated === true ? theme.fg("warning", " [truncated]") : "",
-	].join("");
-	if (!options.expanded) return new Text(appendExpandHint(summary, false, host), 0, 0);
-
-	const body = appendExpandedPreview(summary, textOfContent(result.content), theme, { maxLines: 16, maxColumns: 220 });
-	const fullOutput =
-		details?.fullOutputPath === undefined ? "" : `\n${theme.fg("dim", `Full output: ${details.fullOutputPath}`)}`;
-	return new Text(`${body}${fullOutput}`, 0, 0);
-};
+	);

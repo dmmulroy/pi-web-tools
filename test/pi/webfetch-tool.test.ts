@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
+import { toolParametersJsonSchema } from "../../src/pi/pi-tool-arguments.ts";
 import { piToolRunner } from "../../src/pi/pi-tool-runner.ts";
 import {
 	executeWebFetch,
@@ -9,6 +10,8 @@ import {
 	renderWebFetchResult,
 	type WebFetchDetails,
 	webFetchTool,
+	WebFetchParameters,
+	webFetchParametersJsonSchema,
 } from "../../src/pi/webfetch-tool.ts";
 import { Credential, HostName } from "../support/arbitraries.ts";
 import { FakeWeb, type FakeWebResponder, textResponse } from "../support/fake-web.ts";
@@ -193,6 +196,10 @@ describe("webFetchTool", () => {
 
 	// Pi supplies an extension context; the tool does not use it.
 	const unusedContext = undefined as never;
+
+	it("advertises the JSON Schema derived from the Effect Schema its calls are decoded with", () => {
+		assert.deepStrictEqual(webFetchParametersJsonSchema, toolParametersJsonSchema(WebFetchParameters));
+	});
 
 	it("advertises its name, guidance, and a JSON Schema for its parameters", () => {
 		const { tool } = toolOver(() => textResponse("ok"));

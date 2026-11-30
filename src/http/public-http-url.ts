@@ -1,4 +1,4 @@
-import { Redacted, Result, Schema } from "effect";
+import { Result, Schema } from "effect";
 
 /** Schema for an absolute `http:` or `https:` URL without userinfo credentials, in normalized form. */
 export const PublicHttpUrl = Schema.String.pipe(Schema.brand("PublicHttpUrl"));
@@ -68,25 +68,8 @@ export const describePublicHttpUrlRejection = (reason: PublicHttpUrlRejectionRea
 	}
 };
 
-const looksLikeCredentialedAbsoluteUrl = (input: string): boolean => /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*@/i.test(input);
-
 /**
- * Formats URL-like text for display without exposing userinfo credentials.
- *
- * **Details**
- *
- * A URL that carries a username or password, or text that looks like one but does not parse, is
- * shown as `<redacted>`. Other parseable URLs are shown normalized; anything else is shown as is.
- *
- * @param input - Text a user or model supplied as a URL; it may be malformed.
- * @returns Text that is safe to draw in the terminal UI.
+ * Formats URL-like text for display without exposing userinfo credentials; see `display-url.ts`,
+ * which holds it apart from Effect so Pi's tool renderers can load it at startup.
  */
-export const redactUrlCredentialsForDisplay = (input: string): string => {
-	const trimmed = input.trim();
-	if (trimmed === "") return input;
-	if (!URL.canParse(trimmed)) {
-		return looksLikeCredentialedAbsoluteUrl(trimmed) ? String(Redacted.make(trimmed)) : input;
-	}
-	const url = new URL(trimmed);
-	return url.username !== "" || url.password !== "" ? String(Redacted.make(trimmed)) : url.toString();
-};
+export { redactUrlCredentialsForDisplay } from "./display-url.ts";

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Arbitrary, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
+import { toolParametersJsonSchema } from "../../src/pi/pi-tool-arguments.ts";
 import { piToolRunner } from "../../src/pi/pi-tool-runner.ts";
 import {
 	executeWebSearch,
@@ -10,6 +11,8 @@ import {
 	renderWebSearchResult,
 	type WebSearchDetails,
 	webSearchTool,
+	WebSearchParameters,
+	webSearchParametersJsonSchema,
 } from "../../src/pi/websearch-tool.ts";
 import { HostName, SingleLineText } from "../support/arbitraries.ts";
 import { FakeWeb, type FakeWebRequest, type FakeWebResponder, textResponse } from "../support/fake-web.ts";
@@ -285,6 +288,10 @@ describe("webSearchTool", () => {
 			() => "resolved",
 			(error: unknown) => (error instanceof Error ? error.message : "not an Error"),
 		);
+
+	it("advertises the JSON Schema derived from the Effect Schema its calls are decoded with", () => {
+		assert.deepStrictEqual(webSearchParametersJsonSchema, toolParametersJsonSchema(WebSearchParameters));
+	});
 
 	it("advertises its name and a JSON Schema for its parameters", () => {
 		const tool = webSearchTool(piToolRunner(webSearchToolTestLayer(exaFinds), { memoMap: Layer.makeMemoMapUnsafe() }));

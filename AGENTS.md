@@ -22,8 +22,12 @@ Effect 4 drifts from training data: before writing code against it, read the ins
 - Put runtime libraries in `dependencies` and Pi host packages in `peerDependencies`. Import
   `@effect/platform-node` modules by subpath (`@effect/platform-node/NodeDns`); its index pulls in
   undici, ws, and redis and slows Pi's startup.
-- Import heavy runtime libraries (HTML converters, `unpdf`) on first use with `import()`, never at
-  load; `test/conventions/startup-imports.test.ts` lists them and enforces it.
+- Pi's startup loads no Effect: `src/index.ts` registers the Effect-free `*-tool-definition.ts`
+  (name, guidance, plain-data JSON Schema, renderers) and imports `pi/web-tools-runtime.ts` on the
+  first call. Renderers run synchronously, so they stay Effect-free; a parameter change goes in the
+  Effect Schema and the JSON Schema, which a test keeps equal. Heavy libraries (HTML converters,
+  `unpdf`) load on first use within the runtime too. `test/conventions/startup-imports.test.ts`
+  enforces all of it.
 - Source must stay runnable by Node's type stripping and Pi's jiti loader: no enums, namespaces, or
   parameter properties, and relative imports end in `.ts`.
 

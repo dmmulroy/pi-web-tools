@@ -67,3 +67,37 @@ export const appendExpandHint = (summary: string, expanded: boolean, host: ToolR
 	const hint = host.keyHint ?? keyHint;
 	return `${summary} ${hint("app.tools.expand", "for details")}`;
 };
+
+/** The type a field of a call preview must have: `string` or `number`, as `typeof` reports it. */
+export type CallPreviewFieldType = "string" | "number";
+
+/**
+ * Reads the arguments of a tool call that are known while the model is still writing it.
+ *
+ * **Details**
+ *
+ * Effect-free so the renderers load at Pi's startup, and equivalent to decoding with
+ * `Schema.decodeUnknownOption(Schema.Struct({ field: Schema.optionalKey(Schema.String) }))`:
+ * arrays, functions, and non-objects yield nothing, and so does an object in which any listed
+ * field, own or inherited, has another type. Unlisted fields are ignored.
+ * `test/pi/render.test.ts` checks the equivalence for generated inputs.
+ *
+ * @param rawArguments - The call's arguments as they stand.
+ * @param fields - The fields to read, with the type each must have.
+ * @returns The listed fields that are present; empty when the arguments do not match.
+ */
+export const readCallPreview = (
+	rawArguments: unknown,
+	fields: Readonly<Record<string, CallPreviewFieldType>>,
+): ReadonlyMap<string, string | number> => {
+	const preview = new Map<string, string | number>();
+	if (typeof rawArguments !== "object" || rawArguments === null || Array.isArray(rawArguments)) return preview;
+	for (const [field, type] of Object.entries(fields)) {
+		if (!(field in rawArguments)) continue;
+		const value: unknown = Reflect.get(rawArguments, field);
+		if (typeof value === "string" && type === "string") preview.set(field, value);
+		else if (typeof value === "number" && type === "number") preview.set(field, value);
+		else return new Map();
+	}
+	return preview;
+};

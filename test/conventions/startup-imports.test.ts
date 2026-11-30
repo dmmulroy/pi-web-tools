@@ -3,11 +3,16 @@ import { dirname, join, normalize } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 /**
- * Packages Pi must not load at startup. Each is imported on first use instead (`unpdf` in
- * `pdf-text-extractor.ts`, the HTML converters through `./html.ts` in `page-fetcher.ts`), because
- * loading them eagerly adds ~100ms to every Pi launch.
+ * Packages Pi must not load at startup. Registration loads only the Effect-free tool definitions;
+ * `src/index.ts` imports `pi/web-tools-runtime.ts` (Effect, the services, and through them every
+ * package below) on the first tool call. Loading Effect and the services eagerly added ~200ms to
+ * every Pi launch, the HTML converters and `unpdf` more on top.
  */
 const DEFERRED_PACKAGES = ["turndown", "turndown-plugin-gfm", "linkedom", "html-to-text", "unpdf"];
+
+/** Effect and its packages, such as `effect/http` or `@effect/platform-node/NodeDns`. */
+const isEffectPackage = (name: string): boolean =>
+	name === "effect" || name.startsWith("effect/") || name.startsWith("@effect/");
 
 /** Static `import ... from` / `export ... from` specifiers; `import type` is erased and skipped. */
 const staticImports = (path: string): Array<string> =>
@@ -41,9 +46,19 @@ describe("startup imports", () => {
 		);
 	});
 
-	it("the startup import graph reaches page-fetcher.ts, so the check above covers webfetch", () => {
-		const { files } = startupImportGraph("src/index.ts");
+	it("loading the extension entry point does not statically import Effect", () => {
+		const { packages } = startupImportGraph("src/index.ts");
+
+		assert.deepStrictEqual([...packages].filter(isEffectPackage), []);
+	});
+
+	it("the runtime loaded on first call reaches page-fetcher.ts and the deferred packages stay lazy there too", () => {
+		const { files, packages } = startupImportGraph("src/pi/web-tools-runtime.ts");
 
 		assert.isTrue(files.has(normalize("src/fetch/page-fetcher.ts")));
+		assert.deepStrictEqual(
+			DEFERRED_PACKAGES.filter((name) => packages.has(name)),
+			[],
+		);
 	});
 });
